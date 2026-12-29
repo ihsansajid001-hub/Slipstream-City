@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Slipstream City: online night racing</title>
+  <meta name="description" content="Race up to 8 players online along a neon coast and through a glass tunnel under the sea." />
+  <meta name="theme-color" content="#050a14" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23050a14'/%3E%3Cpath d='M2 11 6 4h5l3 7z' fill='%2316e0d0'/%3E%3C/svg%3E" />
+</head>
+<body data-screen="loading">
+  <canvas id="view" aria-label="Race view"></canvas>
+
+  <main id="menu">
+    <h1>Slipstream City</h1>
+    <p class="lead">Three laps of the coast road, up to eight drivers.</p>
+    <form id="join">
+      <label for="name">Driver name</label>
+      <input id="name" maxlength="16" autocomplete="nickname" placeholder="Driver" />
+      <fieldset id="colors"><legend>Car colour</legend></fieldset>
+      <button class="go" id="quick" type="submit">Quick race</button>
+      <button class="alt" id="create" type="button">Create a private room</button>
+      <p id="notice" role="alert"></p>
+    </form>
+    <dl class="keys">
+      <div><dt>W A S D or arrows</dt><dd>Drive</dd></div>
+      <div><dt>Space</dt><dd>Drift. Let go for a turbo</dd></div>
+      <div><dt>Shift</dt><dd>Boost</dd></div>
+      <div><dt>C, and hold Q</dt><dd>Change view, look behind</dd></div>
+      <div><dt>Perfect start</dt><dd>Press drive just before GO</dd></div>
+    </dl>
+  </main>
+
+  <section id="lobby" aria-label="Waiting for the race">
+    <h2 id="lobby-title"></h2>
+    <p id="lobby-sub" aria-live="polite"></p>
+    <ol id="lobby-list"></ol>
+    <div class="row"><button class="go" id="start" type="button">Start race</button><button class="alt" id="copy" type="button">Copy invite link</button></div>
+  </section>
+
+  <div id="hud" aria-hidden="true">
+    <div id="place"><b></b><span></span></div>
+    <div id="laps"><b id="lap"></b><span id="time"></span><span id="last"></span></div>
+    <ol id="board"></ol>
+    <canvas id="map" width="300" height="180"></canvas>
+    <div id="speed"><b></b><span>km/h</span><em id="state"></em><i id="boost"><i></i></i></div>
+  </div>
+  <div id="tags" aria-hidden="true"></div>
+  <div id="big" aria-live="assertive"></div>
+
+  <div id="pads" aria-hidden="true">
+    <div><button data-touch="left">Left</button><button data-touch="right">Right</button></div>
+    <div><button data-touch="brake">Brake</button><button data-touch="drift">Drift</button><button data-touch="boost">Boost</button></div>
+  </div>
+
+  <div id="tools">
+    <label for="quality">Graphics</label>
+    <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+    <button id="mute" type="button"></button>
+    <button id="leave" type="button">Leave race</button>
+  </div>
+  <p id="loading" role="status">Building the coast road</p>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

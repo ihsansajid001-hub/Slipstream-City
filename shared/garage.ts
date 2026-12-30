@@ -7,7 +7,7 @@ const own = (id: string) => CARS.find((c) => c.id === id)!;
 export const GARAGE: CityCarSpec[] = [
   { hp: 110, ...solve({ ...base, id: "semut", name: "Semut", note: "Small and slow, but it turns on a coin. Everyone starts here.", drive: "front", mass: 890, front: 0.61, wheelbase: 2.3, t100: 7.4, top: 172, grip: 2.45, agility: 1.18, driftHold: 0.5, driftAngle: 16 }) },
   { hp: 185, ...solve({ ...own("tupai"), t100: 5.9, top: 196 }) },
-  { hp: 260, ...solve({ ...base, id: "belalang", name: "Belalang", note: "Rally hatch. All four wheels pull, so rain and grass hardly slow it.", drive: "all", mass: 1240, t100: 4.9, top: 208, grip: 2.6, wet: 0.95, agility: 1.08, driftAngle: 23 }) },
+  { hp: 260, ...solve({ ...base, id: "belalang", name: "Belalang", note: "Straight-lined coupe. All four wheels pull, so rain and grass hardly slow it.", drive: "all", mass: 1240, t100: 4.9, top: 208, grip: 2.6, wet: 0.95, agility: 1.08, driftAngle: 23 }) },
   { hp: 320, ...solve({ ...own("ribut"), t100: 4.6, top: 226 }) },
   { hp: 400, ...solve({ ...own("taring"), t100: 4.0, top: 238 }) },
   { hp: 480, ...solve({ ...base, id: "helang", name: "Helang", note: "Muscle car. Huge pull, heavy nose, loves to slide.", drive: "rear", mass: 1640, front: 0.54, wheelbase: 2.85, t100: 3.9, top: 252, grip: 2.5, wet: 0.76, agility: 0.86, driftHold: 0.95, driftAngle: 28 }) },

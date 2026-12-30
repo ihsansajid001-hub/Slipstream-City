@@ -16,7 +16,7 @@
     <form id="join">
       <label for="name">Driver name</label>
       <input id="name" maxlength="16" autocomplete="nickname" placeholder="Driver" />
-      <fieldset id="cars"><legend>Car</legend><div id="car-list"></div><p id="car-note" aria-live="polite"></p></fieldset>
+      <fieldset id="cars"><legend>Car</legend><div id="car-list"></div><p id="car-note" aria-live="polite"></p><p id="rank"></p></fieldset>
       <fieldset id="colors"><legend>Car colour</legend></fieldset>
       <button class="go" id="quick" type="submit">Drive</button>
       <button class="alt" id="create" type="button">Create a private city</button>
@@ -29,15 +29,18 @@
       <div><dt>Shift</dt><dd>Boost</dd></div>
       <div><dt>C, and hold Q</dt><dd>Change view, look behind</dd></div>
       <div><dt>T</dt><dd>Move the clock on three hours</dd></div>
+      <div><dt>E</dt><dd>Start a race at a gold ring</dd></div>
       <div><dt>R</dt><dd>Back to the start</dd></div>
     </dl>
     <p class="credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
   </main>
   <div id="hud" aria-hidden="true">
-    <div id="where"><b id="clock"></b><span id="sky"></span><span id="street"></span></div>
+    <div id="where"><b id="clock"></b><span id="sky"></span><span id="street"></span><div id="level"><b></b><i><s></s></i></div></div>
+    <div id="event"><b></b><span></span><i><s></s></i></div>
     <canvas id="round" width="440" height="440"></canvas>
     <canvas id="dial" width="480" height="480"></canvas>
   </div>
+  <button id="go" type="button" hidden></button>
   <div id="tags" aria-hidden="true"></div>
   <div id="big" aria-live="assertive"></div>
   <div id="pads" aria-hidden="true">

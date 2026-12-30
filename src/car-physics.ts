@@ -3,6 +3,8 @@ import { BOOST, BOOST_SPEED, BRAKE, DRIFT } from "../shared/protocol.ts";
 import { CITY_SPEED } from "../shared/garage.ts";
 import { CARS, drag, engine, G, type CarSpec } from "../shared/cars.ts";
 
+/** Another car. With a speed, a hit counts how fast the two close in on each other. */
+export interface Body { x: number; z: number; vx?: number; vz?: number }
 export interface Controls { steer: number; gas: number; brake: number; drift: boolean; boost: boolean }
 
 /** An open place to drive in. Without one the car keeps to the race track. */
@@ -57,7 +59,7 @@ export class CarPhysics {
   /** True when pointing against the race direction. */
   get wrongWay() { return Math.sin(this.h) * this.near.tx + Math.cos(this.h) * this.near.tz < -0.35 && this.vf > 4; }
 
-  step(dt: number, c: Controls, others: { x: number; z: number }[]) {
+  step(dt: number, c: Controls, others: Body[]) {
     const spec = this.spec, grip = spec.grip * (1 + (spec.wet - 1) * this.wet) * this.hold;
     this.steer += clamp(clamp(c.steer + this.pull * Math.min(1, Math.abs(this.vf) / 20), -1, 1) - this.steer, -dt / 0.15, dt / 0.15);
     const lean = Math.atan2(-this.vl, Math.max(Math.abs(this.vf), 3)); // how far the nose points inside the path
@@ -135,9 +137,9 @@ export class CarPhysics {
     for (const o of others) {
       const dx = this.x - o.x, dz = this.z - o.z, d = Math.hypot(dx, dz);
       if (d < 2.5 && d > 0.01) {
-        const nx = dx / d, nz = dz / d, into = Math.min(0, vx * nx + vz * nz);
+        const nx = dx / d, nz = dz / d, into = Math.min(0, (vx - (o.vx ?? 0)) * nx + (vz - (o.vz ?? 0)) * nz), give = o.vx === undefined ? 0.35 : 0.6;
         this.x += nx * (2.5 - d) * 0.5; this.z += nz * (2.5 - d) * 0.5;
-        vx -= nx * into * 0.35; vz -= nz * into * 0.35;
+        vx -= nx * into * give; vz -= nz * into * give;
         this.bump = Math.max(this.bump, -into * 0.03); this.felt(-into * 0.5, -nx, -nz);
       }
     }

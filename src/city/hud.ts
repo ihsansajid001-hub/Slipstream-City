@@ -15,7 +15,7 @@ const sheet = (() => {
 })();
 export interface Dot { x: number; z: number; color: string }
 
-export function drawMap(c: HTMLCanvasElement, x: number, z: number, h: number, v: number, me: PlayerInfo, others: Dot[]) {
+export function drawMap(c: HTMLCanvasElement, x: number, z: number, h: number, v: number, me: PlayerInfo, others: Dot[], races: { x: number; z: number; won: boolean }[] = [], path: { x: number[]; z: number[] } | null = null) {
   const g = c.getContext("2d")!, S = c.width, R = S / 2 - 8, zoom = (1.15 - Math.min(0.45, v / 110)) * (S / 440) / SCALE;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S); g.save(); g.beginPath(); g.arc(S / 2, S / 2, R, 0, 7); g.clip(); g.fillStyle = "#1b242c"; g.fillRect(0, 0, S, S);
   // the way the car points is up
@@ -24,6 +24,9 @@ export function drawMap(c: HTMLCanvasElement, x: number, z: number, h: number, v
   const pin = (px: number, pz: number, edge: boolean) => { let [a, b] = place(px, pz); const d = Math.hypot(a - S / 2, b - S / 2); if (d > R - 14) { if (!edge) return null; a = S / 2 + ((a - S / 2) / d) * (R - 14); b = S / 2 + ((b - S / 2) / d) * (R - 14); } return [a, b]; };
   const near = [...repairs].sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
   for (const r of repairs) { const p = pin(r.x, r.z, r === near); if (!p) continue; g.fillStyle = "#19c98a"; g.beginPath(); g.arc(p[0], p[1], 13, 0, 7); g.fill(); g.strokeStyle = "#04150f"; g.lineWidth = 5; g.beginPath(); g.moveTo(p[0] - 6, p[1]); g.lineTo(p[0] + 6, p[1]); g.moveTo(p[0], p[1] - 6); g.lineTo(p[0], p[1] + 6); g.stroke(); }
+  if (path) { g.save(); g.beginPath(); g.arc(S / 2, S / 2, R, 0, 7); g.clip(); g.strokeStyle = "#19d3e6"; g.lineWidth = 12; g.lineJoin = "round"; g.beginPath(); path.x.forEach((a, i) => { const p = place(a, path.z[i]); if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); g.stroke(); g.restore(); }
+  const next = [...races].filter((r) => !r.won).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+  for (const r of races) { const p = pin(r.x, r.z, r === next); if (!p) continue; g.fillStyle = r.won ? "#4aa3b5" : "#ffb020"; g.beginPath(); g.arc(p[0], p[1], 13, 0, 7); g.fill(); g.fillStyle = "#141004"; g.fillRect(p[0] - 5, p[1] - 8, 3, 16); g.beginPath(); g.moveTo(p[0] - 2, p[1] - 8); g.lineTo(p[0] + 8, p[1] - 4); g.lineTo(p[0] - 2, p[1]); g.fill(); }
   for (const o of others) { const p = pin(o.x, o.z, true)!; g.fillStyle = o.color; g.strokeStyle = "#0b1218"; g.lineWidth = 3; g.beginPath(); g.arc(p[0], p[1], 10, 0, 7); g.fill(); g.stroke(); }
   g.fillStyle = COLORS[me.color]; g.strokeStyle = "#fff"; g.lineWidth = 4; g.beginPath(); g.moveTo(S / 2, S * 0.62 - 20); g.lineTo(S / 2 + 14, S * 0.62 + 14); g.lineTo(S / 2, S * 0.62 + 6); g.lineTo(S / 2 - 14, S * 0.62 + 14); g.closePath(); g.fill(); g.stroke();
   g.strokeStyle = "rgb(235 242 246 / .85)"; g.lineWidth = 5; g.beginPath(); g.arc(S / 2, S / 2, R, 0, 7); g.stroke();

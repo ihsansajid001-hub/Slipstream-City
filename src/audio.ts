@@ -29,6 +29,13 @@ export class Sound {
     this.wind = band("lowpass", 500, 0.5);
     this.rain = band("highpass", 2600, 0.4);
   }
+  private wail: { o: OscillatorNode; g: GainNode } | null = null;
+  /** A police siren, louder as it gets closer: 0 to 1. */
+  siren(level: number) {
+    if (!this.ctx) return; const t = this.ctx.currentTime;
+    if (!this.wail) { if (level <= 0) return; const o = this.ctx.createOscillator(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain(); o.type = "square"; f.type = "bandpass"; f.frequency.value = 1100; f.Q.value = 1.2; g.gain.value = 0; o.connect(f).connect(g).connect(this.master); o.start(); this.wail = { o, g }; }
+    this.wail.o.frequency.setTargetAtTime(860 + 330 * Math.sin(t * 5.2), t, 0.03); this.wail.g.gain.setTargetAtTime(Math.max(0, level) ** 2 * 0.09, t, 0.1);
+  }
   private rain!: GainNode;
   setRain(level: number) { if (this.ctx) this.rain.gain.setTargetAtTime(level * 0.05, this.ctx.currentTime, 0.25); }
   setMode(m: Sound["mode"]) {

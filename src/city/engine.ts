@@ -5,12 +5,14 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { HALF_X, HALF_Z } from "../../shared/city.ts";
 import type { Quality } from "../gfx/engine.ts";
 import { buildBuildings } from "./buildings.ts";
+import { LIVE } from "./cars.ts";
 import { exposure, LIGHT_GLSL, U } from "./light.ts";
+import { Dressing } from "./dressing.ts";
 import { buildProps } from "./props.ts";
 import { buildGround } from "./streets.ts";
 
 const LEVELS = {
-  high: { ratio: 1.15, msaa: 4, mirror: 0.5, shadow: 2048, steps: 14, ao: 12, reach: 330 },
+  high: { ratio: 1, msaa: 4, mirror: 0.5, shadow: 2048, steps: 14, ao: 12, reach: 330 },
   medium: { ratio: 0.88, msaa: 2, mirror: 0.36, shadow: 1024, steps: 9, ao: 8, reach: 230 },
   low: { ratio: 0.68, msaa: 0, mirror: 0.25, shadow: 1024, steps: 6, ao: 5, reach: 150 },
 };
@@ -31,7 +33,7 @@ function skyDome() {
         float disc=smoothstep(.99985,.99993,m)*step(.02,uDiscDir.y+.06); vec3 sun=uNight>.9?vec3(.9,.95,1.)*1.4*(.75+.4*vnoise(d.xy*90.)):vec3(1.,.86,.66)*22.;
         // drifting clouds, brighter towards the sun
         vec2 q=d.xz/(d.y+.16)*1.5+uTime*.0035; float n=fbm(q)+.5*fbm(q*2.7+4.)*.6, cover=mix(.78,.30,uCloud), a=smoothstep(cover,cover+.24,n)*smoothstep(-.01,.12,d.y);
-        float shade=smoothstep(.0,.5,fbm(q+uDiscDir.xz*.18)+.25-n*.55); vec3 lightC=uHorizon*.8+uZenith*.35+uSunCol*.17*(uNight>.9?0.6:1.)+uGlow*pow(m,3.)*.5+vec3(.03,.022,.02)*uNight; vec3 cl=mix(lightC*.38,lightC,shade)*mix(1.,.62,uRain);
+        float shade=smoothstep(.0,.5,fbm(q+uDiscDir.xz*.18)+.25-n*.55); vec3 lightC=uHorizon*.8+uZenith*.35+uSunCol*.115*(uNight>.9?0.6:1.)+uGlow*pow(m,3.)*.5+vec3(.03,.022,.02)*uNight; vec3 cl=mix(lightC*.38,lightC,shade)*mix(1.,.62,uRain);
         c+=sun*disc*(1.-a)*(1.-uRain); c=mix(c,cl,a*.93);
         // the hills that ring the city
         float az=atan(d.z,d.x), ridge=.028+.05*fbm(vec2(az*2.2+4.,1.))*smoothstep(-.2,.9,cos(az+.6)); c=mix(c,mix(uHorizon*vec3(.42,.5,.55),uHorizon,.35),smoothstep(ridge+.002,ridge-.002,d.y));
@@ -42,6 +44,7 @@ function skyDome() {
 
 export class CityEngine {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(60, 1, 0.3, 6000);
+  dressing = new Dressing();
   headlight = new THREE.SpotLight(0xfff0d8, 0, 90, 0.55, 0.75, 1.6);
   quality: Quality = "medium"; rush = 0;
   private sun = new THREE.DirectionalLight(0xffffff, 1);
@@ -51,6 +54,9 @@ export class CityEngine {
   private mirror = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   private mirrorCam = new THREE.PerspectiveCamera();
   private farRT = new THREE.WebGLRenderTarget(2048, 2048); private farCam = new THREE.OrthographicCamera(-FAR, FAR, FAR, -FAR, 1, 3200); private farAt = new THREE.Vector3(1e9, 0, 0); private farSun = new THREE.Vector3();
+  private live = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); private liveCam = new THREE.CubeCamera(0.5, 900, this.live); private side = 0; private tick = 0;
+  /** the car whose paint mirrors the street; it is left out of its own reflection */
+  shiny: THREE.Object3D | null = null;
   private quad = new FullScreenQuad(); private bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.34, 0.55, 1.0);
   private pm: THREE.PMREMGenerator; private envScene = new THREE.Scene(); private envRT: THREE.WebGLRenderTarget | null = null; private envKey = "";
   private depthU = { tDepth: { value: null as THREE.Texture | null }, uInvProj: { value: new THREE.Matrix4() } };
@@ -63,7 +69,7 @@ export class CityEngine {
     this.main.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType); this.depthU.tDepth.value = this.main.depthTexture;
     const d = (this.farRT.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType)); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; U.tFar.value = d;
     U.tMirror.value = this.mirror.texture;
-    this.scene.add(this.dome, this.ground, this.city.group, this.city.shops, this.props.group, this.sun, this.sun.target, this.headlight, this.headlight.target);
+    this.scene.add(this.dome, this.ground, this.city.group, this.city.shops, this.props.group, this.dressing, this.sun, this.sun.target, this.headlight, this.headlight.target);
     this.sun.castShadow = true; const c = this.sun.shadow.camera; c.left = c.bottom = -60; c.right = c.top = 60; c.near = 1; c.far = 260;
     this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.05; this.sun.shadow.radius = 2.5;
     this.pm = new THREE.PMREMGenerator(r);
@@ -88,7 +94,7 @@ export class CityEngine {
           return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
         void main(){ vec2 d=vUv-.5; vec3 c=texture2D(tIn,vUv).rgb;
           if(uRush>.01){ float k=uRush*smoothstep(.12,.6,length(d))*.05; for(float i=1.;i<7.;i++) c+=texture2D(tIn,vUv-d*k*i/2.).rgb; c/=7.; }
-          c*=1.-.3*pow(length(d)*1.25,2.6); c=aces(c*uExp*1.35); float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,1.08);
+          c*=1.-.3*pow(length(d)*1.25,2.6); c=aces(c*uExp*1.35); float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,.97);
           c=mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c)); float g=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); gl_FragColor=vec4(c+(g-.5)/255.,1.); }`,
     });
     this.setQuality("medium"); addEventListener("resize", () => this.resize());
@@ -118,7 +124,7 @@ export class CityEngine {
       uniforms: { ...this.depthU, ...this.camU, ...U }, vertexShader: VERT, depthTest: false, depthWrite: false,
       fragmentShader: `${DEPTH} uniform mat4 uView; uniform vec3 uCam; ${LIGHT_GLSL}
         void main(){ vec3 P=viewAt(vUv); float dist=length(P); bool isSky=texture2D(tDepth,vUv).r>=.99999; vec3 D=normalize((uView*vec4(P,0.)).xyz); float reach=min(dist,420.),T=1.,m=max(0.,dot(D,uSunDir)); vec3 S=vec3(0.);
-          float phase=.10+.55*pow(m,6.); vec3 amb=(uHorizon*.55+uZenith*.3)*.9;
+          float phase=.07+.24*pow(m,6.); vec3 amb=(uHorizon*.55+uZenith*.3)*.9;
           for(int i=0;i<${l.steps};i++){ float f=(float(i)+dither())/${l.steps}.,a=reach*f*f,ds=reach*2.*f/${l.steps}.; vec3 p=uCam+D*a; float n=vnoise3(p*vec3(.04,.09,.04)+vec3(uTime*.1,0.,uTime*.05));
             float den=(.00034+.0011*uRain+.0003*uNight)*exp(-max(0.,p.y-4.)*.022)*(.5+n); vec3 L=amb+uSunCol*phase*farShadow(p)+lampLight(p,vec3(0.,1.,0.))*(1.+1.2*uRain); float e=exp(-den*ds); S+=T*(1.-e)*L; T*=e; }
           if(!isSky){ float k=1.-exp(-max(0.,dist-60.)*(.00011+.0008*uRain+.0001*uCloud)); vec3 h=normalize(vec3(D.x,max(D.y,.02),D.z)); S+=T*k*mix(skyBase(h),uHorizon,.4)*.9; T*=1.-k; } gl_FragColor=vec4(S,T); }`,
@@ -156,6 +162,16 @@ export class CityEngine {
     this.dome.position.copy(v.position); this.dome.updateMatrixWorld(); this.renderer.setRenderTarget(this.mirror); this.renderer.render(this.scene, v); for (const o of flat) o.visible = true;
   }
 
+  /** The street round the car, for the reflections on its paint: one side of the cube at a time. */
+  private mirrorStreet(focus: THREE.Vector3) {
+    LIVE.tLive.value = this.live.texture; LIVE.uLive.value = this.shiny ? 1 : 0; if (!this.shiny) { this.side = 0; return; }
+    const first = this.tick === 0, r = this.renderer, c = this.liveCam; if (this.tick++ % 2 && !first) return; c.position.copy(focus).setY(focus.y + 0.9); if (c.coordinateSystem !== r.coordinateSystem) { c.coordinateSystem = r.coordinateSystem; c.updateCoordinateSystem(); } c.updateMatrixWorld(true);
+    const was = this.shiny.visible, halo = this.props.halo.visible; this.shiny.visible = false; this.props.halo.visible = false; this.dome.position.copy(c.position); this.dome.updateMatrixWorld(); const on = U.uMirrorOn.value; U.uMirrorOn.value = 0;
+    const auto = r.shadowMap.needsUpdate; r.shadowMap.needsUpdate = false; LIVE.tLive.value = null; // other cars must not read the picture while it is being painted
+    for (let k = first ? 6 : 1; k > 0; k--) { this.live.texture.generateMipmaps = this.side === 5; r.setRenderTarget(this.live, this.side); r.render(this.scene, c.children[this.side] as THREE.PerspectiveCamera); this.side = (this.side + 1) % 6; }
+    LIVE.tLive.value = this.live.texture; r.shadowMap.needsUpdate = auto; U.uMirrorOn.value = on; this.shiny.visible = was; this.props.halo.visible = halo;
+  }
+
   render(time: number, focus: THREE.Vector3) {
     const r = this.renderer, cam = this.camera, l = LEVELS[this.quality]; r.info.reset(); U.uTime.value = time % 3600; cam.updateMatrixWorld();
     const sun = U.uSunDir.value, key = `${sun.x.toFixed(2)},${U.uNight.value.toFixed(1)},${U.uCloud.value.toFixed(1)},${U.uDiscDir.value.x.toFixed(2)}`;
@@ -165,7 +181,7 @@ export class CityEngine {
     // move the near shadow area in whole texels, otherwise edges shimmer
     const texel = 120 / l.shadow, right = new THREE.Vector3().crossVectors(sun, new THREE.Vector3(0, 0, 1)).normalize(), up = new THREE.Vector3().crossVectors(right, sun), snap = (a: THREE.Vector3) => Math.round(focus.dot(a) / texel) * texel;
     const t = this.sun.target.position.copy(right).multiplyScalar(snap(right)).addScaledVector(up, snap(up)).addScaledVector(sun, focus.dot(sun)); this.sun.position.copy(t).addScaledVector(sun, 130);
-    r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = true; this.reflect(focus.y);
+    r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = true; this.reflect(focus.y); this.mirrorStreet(focus);
     this.dome.position.copy(cam.position); r.setRenderTarget(this.main); r.render(this.scene, cam);
     this.depthU.uInvProj.value.copy(cam.projectionMatrixInverse); this.camU.uView.value.copy(cam.matrixWorld); this.camU.uCam.value.copy(cam.position);
     this.aoMat.uniforms.uScale.value = cam.projectionMatrix.elements[5] * 0.5; this.aoMat.uniforms.uAspect.value = cam.aspect;

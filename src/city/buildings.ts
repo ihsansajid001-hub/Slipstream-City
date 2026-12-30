@@ -5,18 +5,41 @@ import { lit } from "./light.ts";
 import { Builder, loadTexture } from "./streets.ts";
 
 const TILE = 420;
+/** Photographed building fronts (ambientCG, CC0), cut from one tall picture into layers. */
+function layers(name: string, size: number, color = false) {
+  const N = 10, grey = new Uint8Array(N * 4).fill(128), t = new THREE.DataArrayTexture(grey, 1, 1, N); t.format = THREE.RGBAFormat; if (color) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  const im = new Image(); im.src = `${import.meta.env.BASE_URL}tex/${name}.webp`;
+  void im.decode().then(() => {
+    const c = document.createElement("canvas"), all = new Uint8Array(size * size * 4 * N); c.width = c.height = size; const x = c.getContext("2d", { willReadFrequently: true })!; x.scale(1, -1);
+    for (let k = 0; k < N; k++) { x.drawImage(im, 0, (N - 1 - k) * size, size, size, 0, -size, size, size); all.set(x.getImageData(0, 0, size, size).data, k * size * size * 4); }
+    t.dispose(); t.image = { data: all, width: size, height: size, depth: N }; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+  }).catch((e) => console.warn(e));
+  return t;
+}
+/** For each front: window bays across and floors up in one picture. */
+const GRID = [[8, 10], [7, 8], [8, 8], [6, 6], [6, 6], [6, 6], [8, 12], [12, 12], [8, 12], [12, 12]];
 /** Width of one window bay for each style, in metres. */
 const BAY = [3, 3.4, 3.6, 4.2, 3.6, 2.6];
 
 const COLOR = /* glsl */ `
+  const vec2 GRID[10]=vec2[10](${GRID.map(([a, b]) => `vec2(${a}.,${b}.)`).join(",")});
   float style=vB.x,seed=vB.y,top=vB.z,roof=vB.w; vec2 uv=vA.xy,cell=floor(uv),f=fract(uv),aa=fwidth(uv)*.8+.0005; float px=max(aa.x,aa.y), near1=1.-smoothstep(.22,.62,px);
-  vec3 glow=vec3(0.),wall; float win=0.,metal=0.,rgh=.88; vec2 tilt=vec2(0.); vec2 wuv=vec2(vA.z,vWPos.y); vec3 con=texture2D(tWaC,wuv*.22).rgb; float grime=fbm(vec2(vA.z*.35,vWPos.y*.05)+seed*40.);
+  vec3 glow=vec3(0.),wall; vec3 shade3=vec3(.3); float win=0.,metal=0.,rgh=.88; vec2 tilt=vec2(0.); vec2 wuv=vec2(vA.z,vWPos.y); vec3 con=texture2D(tWaC,wuv*.22).rgb; float grime=fbm(vec2(vA.z*.35,vWPos.y*.05)+seed*40.);
   float h1=hash21(cell+seed*91.),h2=hash21(cell*1.7+seed*37.);
+  vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))),V=normalize(vWPos-cameraPosition); float into=max(.22,-dot(V,vNorm));
+  float pick=fract(seed*13.7),front=style<.5?(pick<.4?0.:pick<.75?1.:2.):style<1.5?3.+floor(pick*4.99):style<2.5?(pick<.5?-1.:pick<.75?8.:9.):style<3.5?-1.:style<4.5?7.+floor(pick*2.99):-1.;
   #define BAND(x,a,b,w) (smoothstep((a)-(w),(a)+(w),x)-smoothstep((b)-(w),(b)+(w),x))
   if(roof>.5){ wall=con*(.45+.5*fbm(vWPos.xz*.15))*mix(vec3(.9),vec3(.75,.62,.52),step(style,3.5)*step(2.5,style)); }
   else {
     float avg; vec3 g=vec3(.05,.065,.08); float ground=step(vWPos.y,3.6);
-    if(style<.5){ // glass tower
+    if(front>-.5){ // a photographed front, with its windows set back into the wall
+      vec2 grid=GRID[int(front+.5)],at=uv/grid,deep=vec2(-dot(V,T)/3.2,V.y/3.6)/into*(style<.5?.07:.24)/grid; float m0=texture(tFaM,vec3(at,front)).r,m1=texture(tFaM,vec3(at+deep,front)).r,side=step(.55,m0)*step(m1,.55)*near1; if(m1>.55) at+=deep;
+      vec3 c=texture(tFaC,vec3(at,front)).rgb,rl=texture(tFaN,vec3(at,front)).rgb; win=smoothstep(.62,.88,m1); rgh=1.-m1; tilt=(rl.xy*2.-1.)*vec2(-1.,1.)*near1; float k=fract(seed*7.3);
+      // no pane of glass is perfectly flat, so each one bends the reflection a little
+      tilt+=win*((vec2(h1,h2)-.5)*.03+(vec2(vnoise(wuv*.7),vnoise(wuv*.7+31.))-.5)*.035);
+      vec3 stone=k<.3?vec3(1.25,1.22,1.16):k<.55?vec3(1.02,1.05,1.1):k<.8?vec3(1.3,1.18,1.02):vec3(.85,.87,.9),blue=k<.35?vec3(.62,.95,1.25):k<.6?vec3(.6,1.02,1.02):k<.85?vec3(.85,1.,1.15):vec3(1.,.92,.8);
+      shade3=c; float lum=dot(c,vec3(.3,.6,.1)); wall=mix(vec3(lum),c,.55)*stone*(style<.5?1.9:front>5.5?2.6:1.9)*(.35+.65*rl.b); wall=min(wall,vec3(.6))*(1.-.55*side); g=c*blue*(style<.5?1.7:1.15); metal=style<.5?.8:.55; avg=win;
+    } else if(style<.5){ // glass tower
       float k=fract(seed*7.3); vec3 tint=k<.3?vec3(.55,.75,.95):k<.55?vec3(.55,.85,.78):k<.8?vec3(.8,.84,.88):vec3(.85,.72,.55);
       win=BAND(f.x,.035,.965,aa.x)*BAND(f.y,.05,.97,aa.y); float span=1.-smoothstep(.2-aa.y,.2+aa.y,f.y);
       g=texture2D(tGlass,(cell+f)*vec2(.0625,.1)).rgb*tint*1.5; g=mix(g,g*.45,span*.8); wall=vec3(.32,.34,.36); avg=.88; metal=.82; tilt=(vec2(h1,h2)-.5)*.02; win*=mix(1.,.75,span);
@@ -45,15 +68,16 @@ const COLOR = /* glsl */ `
     win=mix(avg,win,near1);
     // (2) window frames set into the wall
     vec2 e=vec2(dFdx(win),dFdy(win));
-    float lateLit=uLit*(style<.5?.42:style<1.5?.38:style<2.5?.5:style<3.5?.42:.4), on=step(h1,lateLit)*(1.-ground); on=mix(lateLit*(1.-ground),on,near1);
+    float lateLit=uLit*(style<.5?.3:style<1.5?.38:style<2.5?.5:style<3.5?.42:.4), on=step(h1,lateLit)*(1.-ground); on=mix(lateLit*.7*(1.-ground),on,near1);
     // rooms: a back wall and ceiling lights seen at the right angle through the window
-    vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))),V=normalize(vWPos-cameraPosition); float depth=max(.25,-dot(V,vNorm)); vec2 room=f+vec2(dot(V,T)/2.9,V.y/3.4)/depth*2.6; float ceil1=smoothstep(.75,1.1,room.y); float back=.55+.45*vnoise(floor(room*4.)+cell*3.);
-    vec3 lamp=mix(vec3(1.,.62,.3),vec3(.82,.92,1.),step(style<1.5||style>4.5?.3:.78,h2)); glow+=win*on*lamp*(.35+.65*h1/max(.05,lateLit))*mix(1.,back+ceil1*.8,near1)*(style<.5?.75:1.05);
-    if(style>4.5) glow+=wall*vec3(.95,1.,1.05)*uNight*(.55+.7*BAND(f.y,.0,.42,aa.y*2.));
+    vec2 room=f+vec2(-dot(V,T)/2.9,V.y/3.4)/into*2.6; float ceil1=smoothstep(.75,1.1,room.y); float back=.55+.45*vnoise(floor(room*4.)+cell*3.);
+    // warm homes, whiter offices, and blinds and frames that hold some of the light back
+    vec3 lamp=mix(vec3(1.,.6,.28),vec3(.86,.9,.92),step(style<1.5||style>4.5?.55:.85,h2))*(front>-.5?.35+1.5*min(vec3(.6),shade3):vec3(1.)); glow+=win*on*lamp*(.16+.5*fract(h2*7.3+h1))*mix(1.,back*.8+ceil1*.9,near1)*(style<.5?.62:.85);
+    if(style>4.5) glow+=wall*vec3(.95,1.,1.05)*uNight*(.2+.3*BAND(f.y,.0,.42,aa.y*2.));
     // lit crowns on the tall ones
     if(top>120.&&style<4.5){ float k=fract(seed*17.); vec3 cc=k<.35?vec3(.3,.5,1.):k<.6?vec3(1.,.8,.5):k<.8?vec3(.9,.2,.45):vec3(.3,1.,.8); glow+=cc*uNight*1.1*smoothstep(top-9.,top-1.,vWPos.y)*step(.35,fract(seed*23.)); }
     wall*=mix(.62,1.08,smoothstep(.2,.7,grime))*mix(1.,.8,smoothstep(8.,0.,vWPos.y));
-    wall=mix(wall,g,win); metal=mix(style>4.5?metal:0.,style<.5?metal:.55,win); rgh=mix(rgh,.07+.05*h2,win);
+    wall=mix(wall,g,win); metal=mix(style>4.5?metal:0.,style<.5?metal:.55,win); rgh=mix(rgh,.05+.05*h2,win);
   }
   diffuseColor.rgb=wall;`;
 
@@ -72,6 +96,21 @@ export function buildBuildings() {
       t.vert([p[0], y1, p[1]], n, [u, y1 / 3.6, run, 0], info); t.vert([q[0], y0, q[1]], n, [u + w, y0 / 3.6, run + l, 0], info); t.vert([q[0], y1, q[1]], n, [u + w, y1 / 3.6, run + l, 0], info);
       t.i.push(v, v + 1, v + 2, v + 2, v + 1, v + 3); run += l;
     }
+    // rooftops: a set-back top floor on tall blocks, lift rooms, cooling units and masts
+    let clear = 1e9, inside = false; for (let k = 0; k < b.p.length; k++) { const p = b.p[k], q = b.p[(k + 1) % b.p.length], ex = q[0] - p[0], ez = q[1] - p[1], f = Math.max(0, Math.min(1, ((cx - p[0]) * ex + (cz - p[1]) * ez) / (ex * ex + ez * ez))); clear = Math.min(clear, Math.hypot(p[0] + ex * f - cx, p[1] + ez * f - cz)); if (p[1] > cz !== q[1] > cz && cx < ((q[0] - p[0]) * (cz - p[1])) / (q[1] - p[1]) + p[0]) inside = !inside; }
+    if (inside && clear > 3.5 && b.h > 12 && b.style < 4.5 && b.style !== 3) {
+      let e = 0, best = 0; for (let k = 0; k < b.p.length; k++) { const p = b.p[k], q = b.p[(k + 1) % b.p.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l > best) { best = l; e = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
+      const rnd = (n: number) => { const v = Math.sin(b.seed * 917 + n * 78.2) * 43758.5; return v - Math.floor(v); }, ca = Math.cos(e), sa = Math.sin(e), tile = t, r = Math.min(clear, 14);
+      const block = (dx: number, dz: number, w: number, d: number, y0: number, h: number, plain: number) => {
+        const at = (u: number, v: number) => [cx + (dx + u * w) * ca - (dz + v * d) * sa, cz + (dx + u * w) * sa + (dz + v * d) * ca], c = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], inf = [b.style, b.seed, y0 + h, plain];
+        for (let k = 0; k < 4; k++) { const p = c[k], q = c[(k + 1) % 4], l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = [(q[1] - p[1]) / l, 0, -(q[0] - p[0]) / l], bays = Math.max(1, Math.round(l / bay)), v = tile.vert([p[0], y0, p[1]], n, [0, y0 / 3.6, 0, 0], inf); tile.vert([p[0], y0 + h, p[1]], n, [0, (y0 + h) / 3.6, 0, 0], inf); tile.vert([q[0], y0, q[1]], n, [bays, y0 / 3.6, l, 0], inf); tile.vert([q[0], y0 + h, q[1]], n, [bays, (y0 + h) / 3.6, l, 0], inf); tile.i.push(v, v + 1, v + 2, v + 2, v + 1, v + 3); }
+        const v = tile.p.length / 3; for (const p of c) tile.vert([p[0], y0 + h, p[1]], [0, 1, 0], [0, 0, 0, 0], [b.style, b.seed, y0 + h, 1]); tile.i.push(v, v + 2, v + 1, v, v + 3, v + 2);
+      };
+      let y = b.h; if (b.h > 60 && clear > 7 && rnd(1) > 0.35) { const h = 3.6 * Math.round(2 + rnd(2) * b.h * 0.02); block(0, 0, r * 0.66, r * 0.6, y, h, 0); y += h; }
+      block((rnd(3) - 0.5) * r * 0.3, (rnd(4) - 0.5) * r * 0.3, r * (0.18 + rnd(5) * 0.16), r * (0.16 + rnd(6) * 0.14), y, 2.6 + rnd(7) * 2.6, 1);
+      for (let n = 0; n < 3; n++) block((n - 1) * r * 0.36, r * (rnd(8 + n) > 0.5 ? 0.5 : -0.5) * 0.8, 0.9 + rnd(11 + n), 0.8 + rnd(14 + n) * 0.8, y === b.h ? b.h : y - 0.1, 1.1 + rnd(17 + n), 1);
+      if (b.h > 110 && rnd(20) > 0.4) block(0, 0, 0.28, 0.28, y, 12 + rnd(21) * 22, 1);
+    }
     const flat = THREE.ShapeUtils.triangulateShape(b.p.map(([x, z]) => new THREE.Vector2(x, z)), []);
     for (const [y, up] of b.y > 0.5 ? [[b.h, 1], [b.y, -1]] : [[b.h, 1]]) { const at = t.p.length / 3; for (const [x, z] of b.p) t.vert([x, y, z], [0, up, 0], [0, 0, 0, 0], [b.style, b.seed, b.h, 1]); for (const f of flat) if (up > 0) t.i.push(at + f[0], at + f[2], at + f[1]); else t.i.push(at + f[0], at + f[1], at + f[2]); }
   }
@@ -88,7 +127,7 @@ export function buildBuildings() {
     shops.add(g);
   }
   const mat = lit(new THREE.MeshStandardMaterial(), {
-    key: "facade", uniforms: { tWaC: { value: loadTexture("wall_c", true) }, tGlass: { value: loadTexture("glass_c", true) } }, vars: "varying vec4 vA,vB; varying vec3 vNorm; uniform sampler2D tWaC,tGlass;",
+    key: "facade", uniforms: { tWaC: { value: loadTexture("wall_c", true) }, tGlass: { value: loadTexture("glass_c", true) }, tFaC: { value: layers("facade_c", 1024, true) }, tFaN: { value: layers("facade_n", 512) }, tFaM: { value: layers("facade_m", 512) } }, vars: "varying vec4 vA,vB; varying vec3 vNorm; uniform sampler2D tWaC,tGlass; uniform mediump sampler2DArray tFaC,tFaN,tFaM;",
     vertVars: "attribute vec4 aA,aB; varying vec4 vA,vB; varying vec3 vNorm;", vertex: "vA=aA; vB=aB; vNorm=normal;", color: COLOR, rough: "roughnessFactor=rgh; ", light: "outgoingLight+=glow;",
     normal: "{ vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))); vec3 wn=vNorm; if(roof<.5) wn=normalize(vNorm+T*tilt.x+vec3(0.,tilt.y,0.)); normal=normalize((viewMatrix*vec4(wn,0.)).xyz); } metalnessFactor=metal;",
   });

@@ -98,7 +98,7 @@ function ground(): THREE.Group {
   const base = new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2);
   add(base, lit(new THREE.MeshStandardMaterial({ roughness: 0.95 }), {
     key: "base", uniforms: tex, vars: VARS.replace("varying vec4 vA,vB;", ""), color: `vec2 P=vWPos.xz,bumpN; float gr=smoothstep(.5,.6,fbm(P*.021)+.12*vnoise(P*.6)-.06);
-      vec3 pav=texture2D(tPaC,P*.23).rgb*vec3(.8,.77,.72)*(.55+.6*fbm(P*.12)); vec3 grs=texture2D(tGrC,P*.4).rgb*vec3(.8,1.02,.6); diffuseColor.rgb=mix(pav,grs,gr);
+      vec3 pav=texture2D(tPaC,P*.23).rgb*vec3(.8,.77,.72)*(.55+.6*fbm(P*.12)); vec3 grs=texture2D(tGrC,P*.4).rgb*vec3(.5,.62,.4); diffuseColor.rgb=mix(pav,grs,gr);
       bumpN=mix(texture2D(tPaN,P*.23).xy,texture2D(tGrN,P*.4).xy,gr)*2.-1.;`, rough: "roughnessFactor=mix(.95,.6,smoothstep(.5,1.,uWet));", normal: flatNormal,
   }), -5);
 
@@ -110,7 +110,7 @@ function ground(): THREE.Group {
   }
   const under = (n: number) => ({ depthWrite: false, polygonOffset: true, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4, side: THREE.DoubleSide });
   add(land.geometry(), lit(new THREE.MeshStandardMaterial({ roughness: 0.92, ...under(1) }), {
-    key: "land", uniforms: tex, vars: VARS, ...VERT, color: `vec2 P=vWPos.xz,bumpN=texture2D(tGrN,P*.45).xy*2.-1.; diffuseColor.rgb=mix(texture2D(tGrC,P*.45).rgb,texture2D(tGrC,P*.11).rgb,.4)*mix(vec3(.75,1.05,.5),vec3(.55,.7,.4),vA.w)*(.6+.7*fbm(P*.06));`, normal: flatNormal,
+    key: "land", uniforms: tex, vars: VARS, ...VERT, color: `vec2 P=vWPos.xz,bumpN=texture2D(tGrN,P*.45).xy*2.-1.; diffuseColor.rgb=mix(texture2D(tGrC,P*.45).rgb,texture2D(tGrC,P*.11).rgb,.4)*mix(vec3(.48,.62,.36),vec3(.36,.46,.28),vA.w)*(.6+.7*fbm(P*.06));`, normal: flatNormal,
   }), -4);
   add(water.geometry(), lit(new THREE.MeshStandardMaterial({ roughness: 0.04, ...under(2) }), {
     key: "water", uniforms: tex, vars: VARS + MIRROR, ...VERT, color: `vec2 P=vWPos.xz; float t=uTime; vec2 bumpN=(vec2(vnoise(P*.9+t*.5),vnoise(P*.9+17.-t*.4))+vec2(vnoise(P*2.7-t*.8),vnoise(P*2.7+5.+t*.9))*.5-.75)*.14;

@@ -46,11 +46,15 @@ Central Kuala Lumpur at real scale, about 3.8 by 3.2 km round KLCC: 185 km of st
 
 ### Cars, damage and repairs
 
-Ten cars, from the 110 HP Semut to the 1,050 HP Garuda, all open for now. The names and shapes are the game's own, not real brands. `shared/garage.ts` holds their numbers.
+Ten cars, from the 110 HP Semut to the 1,050 HP Garuda. You start with the first and unlock the rest. The names are the game's own and the badges are removed. `shared/garage.ts` holds their numbers.
 
 Hits leave dents and scratches where they land, crack the glass and put out lamps. A badly damaged car is slower, pulls to one side and smokes. Drive through any of the seven repair shops (green on the map) to fix it. Other players see your damage.
 
-To rebuild the car files: run `scripts/cars.py` in [Blender](https://www.blender.org) with the Khronos model, then `node scripts/build-car.ts <folder>`.
+The files in `public/cars` and the building fronts are made by `scripts/build-cars.ts`, `scripts/car-textures.py`, `scripts/street-props.py` and `scripts/facades.py`. Each one says at the top how to run it; the `.py` ones run inside [Blender](https://www.blender.org).
+
+### Races, police and levels
+
+Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted. Traffic is the same for everyone in a city; police and rivals are your own.
 
 ## How multiplayer works
 
@@ -87,4 +91,17 @@ It needs a host that keeps a Node process running with WebSockets (Render, Railw
 
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/).
 - Ground and wall photos from [Poly Haven](https://polyhaven.com) and the glass front from [ambientCG](https://ambientcg.com), both CC0.
-- Car bodies adapted from the Khronos [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) model, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Reshaped into ten cars, with logos and number plate removed.
+- Cars, all under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed for this game: badges, lettering and plates removed, repainted, simplified and split into parts. The cars here carry the game's own names and are not connected with any car maker.
+  - Semut: from [a model by Lexyc16](https://sketchfab.com/3d-models/toyota-corolla-ae86-trueno-fe02fba6302e450ea8424591493341ea)
+  - Belalang: from [a model by Martin Trafas](https://sketchfab.com/3d-models/bmw-e36-m3-762b90efd3dc413cb61c3e3c8097b8ac)
+  - Ribut: from [a model by Lexyc16](https://sketchfab.com/3d-models/mazda-rx-7-fd-d35ff630df614771b82e7b2f59035b1e)
+  - Taring: from [a model by Lexyc16](https://sketchfab.com/3d-models/nissan-skyline-r34-gt-r-ff8fb2251dfa4bb9979e7022c5a6666c)
+  - Todak: from [a model by Lexyc16](https://sketchfab.com/3d-models/honda-nsx-1990-1cc15628a00a4739a6b6c01128927c8d)
+  - Helang: from [a model by SDC PERFORMANCE™️](https://sketchfab.com/3d-models/free-dodge-challenger-srt-38a1fd572beb433fa2d26d8c1070c8fa)
+  - Harimau GT: from [a model by ChevroletSS](https://sketchfab.com/3d-models/porsche-911-gt3-78d5c47ab2554c2592b7e499179a0792)
+  - Naga: from [a model by Hari](https://sketchfab.com/3d-models/2019-chevrolet-corvette-c8-stingray-790c40ccff6843eab0b7b4bd18421ff8)
+  - Garuda: from [a model by SDC PERFORMANCE™️](https://sketchfab.com/3d-models/lamborghini-centenario-lp-770-baby-blue-sdc-f15037dd5fcd4f09b13fb9f2ce9e21cc)
+  - The police car: from [a model by Mateusz Woliński](https://sketchfab.com/3d-models/police-car-9166b13b6ae341f4bfc093edb71d74f4)
+  - Everyday traffic: from [a model by Comrade1280](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5)
+  - Tupai GT: from [a model by Lexyc16](https://sketchfab.com/3d-models/mazda-miata-mx-5-na-d51fcd44b74f4daf8012c41e0400c041)
+- Building fronts from [ambientCG](https://ambientcg.com) (Facade 001, 006 and 018A to 025A) and street objects from [Poly Haven](https://polyhaven.com), both CC0.

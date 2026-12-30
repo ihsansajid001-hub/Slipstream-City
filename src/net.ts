@@ -70,6 +70,6 @@ export class Net {
     const k = Math.max(0, Math.min(1, (t - this.snaps[i].n) / (next.n - this.snaps[i].n)));
     const mix = (j: number) => a[j] + (b[j] - a[j]) * k;
     const dh = Math.atan2(Math.sin(b[3] - a[3]), Math.cos(b[3] - a[3]));
-    return { x: mix(1), z: mix(2), h: a[3] + dh * k, v: mix(4), st: mix(5), f: b[6], progress: mix(7) };
+    return { x: mix(1), z: mix(2), h: a[3] + dh * k, v: mix(4), st: mix(5), f: b[6], progress: this.room?.skip !== undefined ? b[7] : mix(7) };
   }
 }

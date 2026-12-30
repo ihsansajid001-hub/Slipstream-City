@@ -30,8 +30,8 @@ const KEYS: [number, number[], number[], number[], number[], number][] = [
   [-0.22, [0.0035, 0.006, 0.016], [0.022, 0.024, 0.036], [0, 0, 0], [0, 0, 0], 1.5],
   [-0.07, [0.022, 0.045, 0.13], [0.2, 0.12, 0.13], [0.35, 0.14, 0.06], [0, 0, 0], 1.35],
   [0.03, [0.09, 0.17, 0.38], [0.85, 0.46, 0.25], [1.5, 0.66, 0.24], [1.5, 0.62, 0.22], 1.05],
-  [0.2, [0.17, 0.31, 0.6], [0.82, 0.74, 0.66], [0.85, 0.62, 0.4], [4.2, 3.2, 2.2], 0.82],
-  [0.6, [0.16, 0.32, 0.68], [0.74, 0.8, 0.88], [0.5, 0.5, 0.46], [5.0, 4.6, 4.0], 0.74],
+  [0.2, [0.16, 0.27, 0.47], [0.66, 0.64, 0.62], [0.55, 0.42, 0.3], [4.6, 3.6, 2.6], 0.86],
+  [0.6, [0.17, 0.29, 0.5], [0.56, 0.65, 0.76], [0.3, 0.3, 0.28], [5.4, 5.0, 4.4], 0.8],
 ];
 const MOON = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
 
@@ -53,7 +53,7 @@ export function setTime(hour: number, w: { cloud: number; rain: number; wet: num
   // offices empty as the night goes on
   const late = hour < 6 ? 0.45 : hour > 22 ? 1 - (hour - 22) * 0.27 : 1;
   U.uLit.value = U.uNight.value * late;
-  U.uWet.value = w.wet; U.uRain.value = w.rain; U.uCloud.value = w.cloud;
+  U.uWet.value = 0.52 + 0.48 * w.wet; /* it rains most days, so the low spots always hold some water */ U.uRain.value = w.rain; U.uCloud.value = w.cloud;
   exposure = p[5] + (q[5] - p[5]) * f + grey * 0.3 * (1 - U.uNight.value);
 }
 

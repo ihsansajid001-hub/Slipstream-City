@@ -10,9 +10,9 @@ export class Ghost {
   private start = 0;
   private pts: number[] = [];
 
-  /** Wet and dry laps are kept apart, since rain is slower. */
-  use(rain: boolean) {
-    this.key = `ghost-${Math.round(LENGTH)}-${rain ? "wet" : "dry"}`;
+  /** Each car keeps its own dry and wet lap. */
+  use(rain: boolean, car: string) {
+    this.key = `ghost-${Math.round(LENGTH)}-${car}-${rain ? "wet" : "dry"}`;
     this.best = null;
     try {
       const saved = JSON.parse(localStorage.getItem(this.key) ?? "null");

@@ -17,7 +17,7 @@ export class Net {
   /** The server's clock, estimated from the quickest ping. */
   now() { return Date.now() + this.offset; }
 
-  connect(name: string, opts: { color?: number; room?: string; create?: boolean }) {
+  connect(name: string, opts: { color?: number; car?: number; room?: string; create?: boolean; roam?: boolean }) {
     this.leave();
     this.room = null; this.snaps = []; this.bestPing = Infinity;
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);

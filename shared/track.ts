@@ -88,7 +88,7 @@ export function at(s: number, lat = 0) {
   return {
     s, i, tx, tz, ty: a.ty + (b.ty - a.ty) * f,
     x: a.x + (b.x - a.x) * f - tz * lat, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f + tx * lat,
-    curv: a.curv + (b.curv - a.curv) * f,
+    curv: a.curv + (b.curv - a.curv) * f, tunnel: a.tunnel,
   };
 }
 

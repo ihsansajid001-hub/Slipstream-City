@@ -21,9 +21,30 @@ Open http://localhost:3100. To race someone, open a second window, or share your
 
 Hold a drift and let go for a free turbo, tuck in behind a car for a slipstream, drive over the green arrows for a burst, and press drive just before GO for a flying start.
 
-Your quickest lap is saved on your device and drives along as a ghost, one for dry races and one for wet. About two races in five are rainy, with less grip.
+Pick one of three cars. They share the track but not the feel:
+
+| Car | Drive | 0-100 km/h | Top speed | Character |
+|---|---|---|---|---|
+| Tupai GT | Front | 4.8 s | 214 km/h | Light hatch, quick to turn |
+| Ribut | Rear | 4.2 s | 230 km/h | Drifter, loose in rain |
+| Taring | All | 3.7 s | 240 km/h | Heavy sedan, steady in rain |
+
+All their numbers are in `shared/cars.ts`, and `npm test` checks them.
+
+Your quickest lap is saved on your device and drives along as a ghost, one for each car in dry and in wet. About two races in five are rainy, with less grip.
 
 Gamepads and touch screens work too.
+
+## The open city (in progress)
+
+The next version of the game is free driving in central Kuala Lumpur, at real scale. So far the map, driving, traffic paths and online rooms work on the server and in tests; the city is not drawn on screen yet, so the game you can play today is still the coast race.
+
+- About 3.8 by 3.2 km around KLCC: 185 km of streets, 23 km of them raised on flyovers, and 6,127 buildings, from the Petronas Towers to Merdeka 118.
+- `shared/kl-map.js` holds the map and `scripts/build-map.ts` makes it from an OpenStreetMap extract. Where the source has no height for a building, the script estimates one.
+- `shared/city.ts` answers what is road, what is solid and how high the ground is. It also places trees, lamps, parked cars, repair shops and left-hand traffic.
+- `shared/clock.ts` runs a full day in 24 minutes, with changing weather, the same for everyone online.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/).
 
 ## How multiplayer works
 
@@ -52,6 +73,6 @@ All 12 stay on at every graphics level; lower levels use less resolution and few
 
 ## Test and deploy
 
-`npm test` drives the car model round the track, then runs a full two-player race against a real server.
+`npm test` drives the car model round the track, runs a full two-player race against a real server, then checks that the streets of Kuala Lumpur are open and that two people can meet in the city.
 
 It needs a host that keeps a Node process running with WebSockets (Render, Railway, Fly.io or any server); serverless hosts such as Vercel will not work. Use the `Dockerfile`, or `npm run build` then `npm start`. The server listens on `PORT`.

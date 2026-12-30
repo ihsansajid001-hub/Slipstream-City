@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { TICK_HZ, type ClientMsg } from "../shared/protocol.ts";
+import { CityRoom } from "./city-room.ts";
 import { Room } from "./room.ts";
 
 const PORT = Number(process.env.PORT ?? 3100);
@@ -38,12 +39,12 @@ if (process.argv.includes("--dev")) {
   handler = (req, res) => vite.middlewares(req, res);
 }
 
-const rooms = new Map<string, Room>();
+const rooms = new Map<string, Room | CityRoom>();
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-function createRoom(open: boolean) {
+function createRoom(open: boolean, roam: boolean) {
   let code: string;
   do code = Array.from({ length: 5 }, () => LETTERS[randomInt(LETTERS.length)]).join(""); while (rooms.has(code));
-  const room = new Room(code, open);
+  const room = roam ? new CityRoom(code, open) : new Room(code, open);
   rooms.set(code, room);
   return room;
 }
@@ -56,7 +57,7 @@ http.on("upgrade", (req, socket, head) => {
 const alive = new WeakSet<WebSocket>();
 
 function connect(ws: WebSocket) {
-  let room: Room | null = null, id = 0, count = 0, since = Date.now();
+  let room: Room | CityRoom | null = null, id = 0, count = 0, since = Date.now();
   alive.add(ws);
   ws.on("pong", () => alive.add(ws));
   ws.on("error", () => ws.terminate());
@@ -75,15 +76,15 @@ function connect(ws: WebSocket) {
     const name = String(m.name ?? "").replace(/[\p{C}]/gu, "").trim().slice(0, 16) || "Driver";
     if (m.room) {
       const found = rooms.get(String(m.room).toUpperCase());
-      if (!found) return refuse("That room has closed. Start a new one or use Quick race.");
+      if (!found || found instanceof CityRoom !== !!m.roam) return refuse("That room has closed. Start a new one or use Quick race.");
       if (found.full) return refuse("That room is full.");
       room = found;
     } else {
-      const free = m.create ? undefined : [...rooms.values()].find((r) => r.open && r.phase === "lobby" && !r.full);
+      const free = m.create ? undefined : [...rooms.values()].find((r) => r.open && !r.full && (m.roam ? r instanceof CityRoom : r instanceof Room && r.phase === "lobby"));
       if (!free && rooms.size >= MAX_ROOMS) return refuse("All race servers are busy. Try again in a minute.");
-      room = free ?? createRoom(!m.create);
+      room = free ?? createRoom(!m.create, !!m.roam);
     }
-    id = room.join(ws, name, m.color);
+    id = room.join(ws, name, m.color, m.car);
   });
   ws.on("close", () => {
     clearTimeout(idle);

@@ -1,5 +1,6 @@
 import type { WebSocket } from "ws";
 import { at, deltaS, gridSlot, LENGTH, nearest, WALL } from "../shared/track.ts";
+import { CARS, carAt, drag, engine, G } from "../shared/cars.ts";
 import {
   BOOST_SPEED, COLORS, LAPS, MAX_PLAYERS, MIN_CARS,
   type CarState, type ClientMsg, type Phase, type PlayerInfo, type RoomInfo, type ServerMsg,
@@ -40,7 +41,7 @@ export class Room {
   info(): RoomInfo {
     return {
       code: this.code, open: this.open, phase: this.phase, host: this.host, until: this.until, startAt: this.startAt, rain: this.rain,
-      players: this.cars.map(({ id, name, color, slot, bot, waiting, finish, best }) => ({ id, name, color, slot, bot, waiting, finish, best })),
+      players: this.cars.map(({ id, name, color, car, slot, bot, waiting, finish, best }) => ({ id, name, color, car, slot, bot, waiting, finish, best })),
     };
   }
 
@@ -53,13 +54,13 @@ export class Room {
   private announce() { this.all({ t: "room", room: this.info() }); }
 
   /** Gives the colour asked for if nobody has it, otherwise the first free one. */
-  private add(ws: WebSocket | null, name: string, wanted = -1) {
+  private add(ws: WebSocket | null, name: string, wanted = -1, model = Math.floor(Math.random() * CARS.length)) {
     const used = new Set(this.cars.map((c) => c.color));
     const color = COLORS.findIndex((_, i) => (i === wanted || !(wanted in COLORS) || used.has(wanted)) && !used.has(i));
     const car: Car = {
-      id: this.nextId++, name, color: Math.max(0, color), slot: this.cars.length, bot: !ws, waiting: false, finish: null, best: null,
+      id: this.nextId++, name, color: Math.max(0, color), car: model, slot: this.cars.length, bot: !ws, waiting: false, finish: null, best: null,
       ws, x: 0, z: 0, h: 0, v: 0, st: 0, f: 0, hint: 0, progress: 0, lapAt: 0, lapsDone: 0, budget: 0, heard: 0, lat: 0,
-      skill: 0.79 + Math.random() * 0.14,
+      skill: 0.9 + Math.random() * 0.1,
     };
     this.cars.push(car);
     this.place(car);
@@ -71,11 +72,11 @@ export class Room {
     Object.assign(c, { x: g.x, z: g.z, h: Math.atan2(g.tx, g.tz), v: 0, st: 0, f: 0, hint: g.i, progress: g.progress, lapsDone: 0, lapAt: 0, finish: null, best: null, budget: 10, lat: c.slot % 2 ? 3.4 : -3.4 });
   }
 
-  join(ws: WebSocket, name: string, color?: number) {
+  join(ws: WebSocket, name: string, color?: number, model?: number) {
     const lobby = this.phase === "lobby";
     // people come before computer drivers when the grid is full
     if (this.cars.length >= MAX_PLAYERS) this.cars.splice(this.cars.findIndex((c) => c.bot), 1);
-    const car = this.add(ws, name, Number.isInteger(color) ? color : -1);
+    const car = this.add(ws, name, Number.isInteger(color) ? color : -1, Number.isInteger(model) && model! in CARS ? model : 0);
     car.waiting = !lobby;
     if (!this.host) this.host = car.id;
     if (lobby && this.open && !this.until) this.until = Date.now() + LOBBY_MS;
@@ -155,11 +156,14 @@ export class Room {
   }
 
   private drive(c: Car, dt: number) {
-    // brake for the sharpest corner coming up
-    let curve = 0;
-    for (let d = 0; d < 70; d += 10) curve = Math.max(curve, Math.abs(at(c.progress + d).curv) * (1 - d / 140));
-    const target = c.finish !== null ? 18 : Math.min(58, Math.sqrt(62 / Math.max(curve, 0.001))) * c.skill * this.chase(c);
-    c.v += Math.max(-30 * dt, Math.min(17 * dt, target - c.v));
+    // the same grip, power and braking as a person in this car
+    const spec = carAt(c.car), grip = spec.grip * (this.rain && !at(c.progress).tunnel ? spec.wet : 1), chase = this.chase(c);
+    let limit = 99;
+    for (let d = 0; d < 130; d += 5) limit = Math.min(limit, Math.sqrt((grip * G * 0.85) / Math.max(1e-4, Math.abs(at(c.progress + d).curv)) + 2 * grip * G * 0.6 * d));
+    const target = c.finish !== null ? 18 : Math.min(BOOST_SPEED * 0.95, limit * c.skill * Math.min(1.12, chase));
+    // when behind the leader, use some boost
+    const pull = (engine(spec, c.v, grip) - drag(spec, c.v)) / spec.mass + Math.max(0, chase - 1) * 45;
+    c.v += Math.max(-grip * G * 0.75 * dt, Math.min(pull * c.skill * Math.min(1, chase) * dt, target - c.v));
     const here = at(c.progress);
     let line = c.progress < 40 ? c.lat : Math.max(-5, Math.min(5, here.curv * 260 + Math.sin(c.progress / 90 + c.id * 2.1) * 2.2));
     for (const o of this.cars) {

@@ -5,6 +5,7 @@ import "./style.css";
 import * as THREE from "three";
 import { at, deltaS, LENGTH, nearest, SAMPLES, WALL } from "../shared/track.ts";
 import { BOOST, COLOR_NAMES, COLORS, DRIFT, LAPS, type PlayerInfo, type RoomInfo } from "../shared/protocol.ts";
+import { CARS, carAt } from "../shared/cars.ts";
 import { Sound } from "./audio.ts";
 import { CarPhysics } from "./car-physics.ts";
 import { CarModel } from "./gfx/car.ts";
@@ -28,8 +29,9 @@ try { engine = new Engine(canvas); }
 catch (e) { text($("loading"), "This game needs WebGL 2. Turn on hardware acceleration in your browser, or try another browser."); throw e; }
 
 const net = new Net(), sound = new Sound(), car = new CarPhysics(), smoke = new Smoke();
-const rain = new Rain(), ghost = new Ghost(), ghostCar = new CarModel(0);
-{
+const rain = new Rain(), ghost = new Ghost();
+function makeGhost(kind: number) {
+  const ghostCar = new CarModel(0, kind);
   // a see-through outline, so the ghost is never mistaken for a rival
   const see = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uFade: { value: 1 } },
@@ -38,8 +40,11 @@ const rain = new Rain(), ghost = new Ghost(), ghostCar = new CarModel(0);
   });
   ghostCar.traverse((o) => { if (o instanceof THREE.Mesh) { if ((o.material as THREE.Material).transparent) o.visible = false; else o.material = see; o.castShadow = false; } });
   ghostCar.userData.fade = see.uniforms.uFade; ghostCar.visible = false;
+  engine.scene.add(ghostCar);
+  return ghostCar;
 }
-engine.scene.add(smoke, rain, ghostCar);
+let ghostKind = 0, ghostCar = makeGhost(0);
+engine.scene.add(smoke, rain);
 const models = new Map<number, CarModel>();
 const invited = new URLSearchParams(location.search).get("room")?.toUpperCase();
 let me: PlayerInfo | undefined, progress = 0, screenName = "loading", beeped = 0, lastSent = 0, bannerUntil = 0;
@@ -60,6 +65,16 @@ $("colors").append(...COLORS.map((c, i) => {
   return b;
 }));
 
+let kind = Number(localStorage.getItem("car") ?? 0);
+if (!(kind in CARS)) kind = 0;
+const carNote = () => text($("car-note"), CARS[kind].note);
+$("car-list").append(...CARS.map((c, i) => {
+  const label = document.createElement("label"), b = document.createElement("input"), name = document.createElement("b"), stats = document.createElement("small");
+  b.type = "radio"; b.name = "car"; b.checked = i === kind; name.textContent = c.name; stats.textContent = `${c.t100.toFixed(1)} s, ${c.top} km/h`;
+  b.addEventListener("change", () => { kind = i; localStorage.setItem("car", String(i)); carNote(); });
+  label.append(b, name, stats); return label;
+})); carNote();
+
 // ---------- camera views ----------
 const VIEWS = ["Near view", "Far view", "Bonnet view"];
 let view = Number(localStorage.getItem("view") ?? 0) % VIEWS.length || 0;
@@ -72,7 +87,7 @@ function join(opts: { room?: string; create?: boolean }) {
   localStorage.setItem("name", nameInput.value.trim());
   text($("notice"), ""); sound.start();
   $<HTMLButtonElement>("quick").disabled = $<HTMLButtonElement>("create").disabled = true;
-  net.connect(nameInput.value, { ...opts, color });
+  net.connect(nameInput.value, { ...opts, color, car: kind });
 }
 function toMenu(message = "") {
   net.leave(); setUrl(); me = undefined; show("menu"); text($("notice"), message); text($("quick"), "Quick race"); room = undefined;
@@ -130,12 +145,13 @@ net.onRoom = (r: RoomInfo) => {
   const before = me, wasRunning = screenName === "race";
   me = r.players.find((p) => p.id === net.id);
   if (!me) return;
-  setUrl(r.code);
+  setUrl(r.code); car.spec = carAt(me.car);
+  if (ghostKind !== me.car) { ghostCar.dispose(); ghostKind = me.car; ghostCar = makeGhost(ghostKind); }
   for (const [id, m] of models) if (!r.players.some((p) => p.id === id && !p.waiting)) { m.dispose(); models.delete(id); }
-  for (const p of r.players) if (!p.waiting && !models.has(p.id)) { const m = new CarModel(p.color); models.set(p.id, m); engine.scene.add(m); }
+  for (const p of r.players) if (!p.waiting && !models.has(p.id)) { const m = new CarModel(p.color, p.car); models.set(p.id, m); engine.scene.add(m); }
 
   if (r.phase === "countdown" || r.phase === "lobby") {
-    if (r.phase === "lobby" || !wasRunning || before?.slot !== me.slot || r.startAt !== startAt) { car.place(me.slot); progress = -(10 + me.slot * 7); beeped = 0; snapCamera = true; lapSeen = -1; gasAt = 0; launched = false; ghost.use(r.rain); }
+    if (r.phase === "lobby" || !wasRunning || before?.slot !== me.slot || r.startAt !== startAt) { car.place(me.slot); progress = -(10 + me.slot * 7); beeped = 0; snapCamera = true; lapSeen = -1; gasAt = 0; launched = false; ghost.use(r.rain, carAt(me.car).id); }
     startAt = r.startAt; bannerUntil = 0;
   }
   if (r.phase === "racing" && before && me.best !== null && before.best !== me.best && me.finish === null) text($("last"), `Best lap ${clock(me.best)}`);
@@ -146,7 +162,7 @@ net.onRoom = (r: RoomInfo) => {
   show(playing ? "race" : "lobby");
   const results = r.phase === "results", finished = [...r.players].filter((p) => !p.waiting).sort((a, b) => (a.finish ?? Infinity) - (b.finish ?? Infinity) || (net.latest()?.get(b.id)?.[7] ?? 0) - (net.latest()?.get(a.id)?.[7] ?? 0));
   if (results) rows($("lobby-list"), finished, (p) => (p.finish === null ? "Did not finish" : clock(p.finish)), "span");
-  else rows($("lobby-list"), r.players.filter((p) => !p.bot || r.phase !== "lobby"), (p) => (p.id === r.host && !r.open ? "Host" : p.waiting ? "Next race" : ""), "span");
+  else rows($("lobby-list"), r.players.filter((p) => !p.bot || r.phase !== "lobby"), (p) => (p.id === r.host && !r.open ? "Host" : p.waiting ? "Next race" : carAt(p.car).name), "span");
   const place = finished.findIndex((p) => p.id === net.id);
   text($("lobby-title"), results && !me.waiting && me.finish !== null ? ["You won", "Second place", "Third place"][place] ?? `${place + 1}th place` : results ? "Race over" : me.waiting ? "Race in progress" : r.open ? "Finding drivers" : `Room ${r.code}`);
   $("start").hidden = r.phase !== "lobby" || r.host !== net.id;
@@ -277,30 +293,34 @@ function frame(t: number) {
     progress += deltaS(progress, car.near.s);
     ghostLap(now, dt);
     const n = car.near, along = Math.sin(car.h) * n.tx + Math.cos(car.h) * n.tz;
-    models.get(net.id)?.pose(car.x, n.y, car.z, car.h, n.ty * along, car.vf, car.steer, car.flags, car.vl, dt);
+    // draw the car where it is between two physics steps, so motion is smooth on any screen
+    const px = car.x + (Math.sin(car.h) * car.vf - Math.cos(car.h) * car.vl) * acc, pz = car.z + (Math.cos(car.h) * car.vf + Math.sin(car.h) * car.vl) * acc;
+    models.get(net.id)?.pose(px, n.y, pz, car.h, n.ty * along, car.vf, car.steer, car.flags, car.vl, dt, car.wheel);
     if (t - lastSent > 48 && go) { lastSent = t; net.send({ t: "s", x: +car.x.toFixed(2), z: +car.z.toFixed(2), h: +car.h.toFixed(3), v: +car.vf.toFixed(1), st: +car.steer.toFixed(2), f: car.flags }); }
 
-    if (Math.abs(car.vl) > 4 && Math.random() < dt * 60) { const k = Math.random() < 0.5 ? 0.8 : -0.8; smoke.emit(car.x - Math.sin(car.h) * 1.4 - Math.cos(car.h) * k, n.y + 0.2, car.z - Math.cos(car.h) * 1.4 + Math.sin(car.h) * k, 0, 1.2, 0); }
+    if (Math.abs(car.vl) > 6 && Math.random() < dt * 60) { const k = Math.random() < 0.5 ? 0.8 : -0.8; smoke.emit(px - Math.sin(car.h) * 1.4 - Math.cos(car.h) * k, n.y + 0.2, pz - Math.cos(car.h) * 1.4 + Math.sin(car.h) * k, 0, 1.2, 0); }
     if (car.padHit) { car.padHit = false; sound.whoosh(); }
-    if (car.charge > 0.45 && Math.random() < dt * 50) smoke.emit(car.x - Math.sin(car.h) * 1.7 + (Math.random() - 0.5) * 1.6, n.y + 0.15, car.z - Math.cos(car.h) * 1.7, (Math.random() - 0.5) * 5, 2 + Math.random() * 3, (Math.random() - 0.5) * 5, true);
+    if (car.charge > 0.45 && Math.random() < dt * 50) smoke.emit(px - Math.sin(car.h) * 1.7 + (Math.random() - 0.5) * 1.6, n.y + 0.15, pz - Math.cos(car.h) * 1.7, (Math.random() - 0.5) * 5, 2 + Math.random() * 3, (Math.random() - 0.5) * 5, true);
     if (car.bump > 0.12) {
       sound.hit(car.bump); shake = Math.min(1, car.bump);
-      const side = Math.sign(n.lat); if (Math.abs(n.lat) > WALL - 0.1) for (let i = 0; i < 12; i++) smoke.emit(car.x - n.tz * side, n.y + 0.5, car.z + n.tx * side, n.tx * car.vf * 0.6 + (Math.random() - 0.5) * 8, Math.random() * 5, n.tz * car.vf * 0.6 + (Math.random() - 0.5) * 8, true);
+      const side = Math.sign(n.lat); if (Math.abs(n.lat) > WALL - 0.1) for (let i = 0; i < 12; i++) smoke.emit(px - n.tz * side, n.y + 0.5, pz + n.tx * side, n.tx * car.vf * 0.6 + (Math.random() - 0.5) * 8, Math.random() * 5, n.tz * car.vf * 0.6 + (Math.random() - 0.5) * 8, true);
     }
     car.bump = 0; shake *= Math.exp(-dt * 7);
-    sound.update(true, car.vf, input.gas, Math.abs(car.vl), !!(car.flags & BOOST));
+    sound.update(true, car.vf, input.gas, Math.abs(car.vl) * 0.7, !!(car.flags & BOOST));
 
     // chase camera, or on the bonnet; holding Q turns either round
     const v = Math.abs(car.vf), boosting = !!(car.flags & BOOST), reverse = lookingBehind(), bonnet = view === 2;
     if (reverse !== reversed) { reversed = reverse; snapCamera = true; }
-    if (snapCamera || bonnet) { camH = car.h; }
-    camH += Math.atan2(Math.sin(car.h - camH), Math.cos(car.h - camH)) * (1 - Math.exp(-dt * 6.5));
+    // follow partly the nose and partly the way the car is really moving, so slides can be seen
+    const aim = car.h - 0.4 * Math.atan2(car.vl, Math.max(8, car.vf));
+    if (snapCamera || bonnet) camH = bonnet ? car.h : aim;
+    camH += Math.atan2(Math.sin(aim - camH), Math.cos(aim - camH)) * (bonnet ? 0 : 1 - Math.exp(-dt * 7.5));
     const dir = reverse ? -1 : 1, dx = Math.sin(camH) * dir, dz = Math.cos(camH) * dir;
     const back = bonnet ? (reverse ? 2.6 : -0.95) : (view === 1 ? 9.2 : 6.1) + v * 0.018, up = bonnet ? 1.02 : view === 1 ? 3.5 : 2.25;
-    const behind = nearest(car.x - dx * back, car.z - dz * back, n.i);
-    want.set(car.x - dx * back, (bonnet ? behind.y : Math.max(behind.y, n.y - 1)) + up, car.z - dz * back);
+    const behind = nearest(px - dx * back, pz - dz * back, n.i);
+    want.set(px - dx * back, (bonnet ? behind.y : Math.max(behind.y, n.y - 1)) + up, pz - dz * back);
     camPos.set(want.x, snapCamera || bonnet ? want.y : camPos.y + (want.y - camPos.y) * (1 - Math.exp(-dt * 10)), want.z);
-    look.set(car.x + dx * 9, n.y + (bonnet ? 0.8 : 1.05) + n.ty * along * dir * 9, car.z + dz * 9);
+    look.set(px + dx * 9, n.y + (bonnet ? 0.8 : 1.05) + n.ty * along * dir * 9, pz + dz * 9);
     cam.position.copy(camPos);
     if (!calm.matches) cam.position.add(want.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake * 0.35));
     cam.lookAt(look);
@@ -308,10 +328,10 @@ function frame(t: number) {
     cam.fov += (fov - cam.fov) * (snapCamera ? 1 : 1 - Math.exp(-dt * 5)); cam.updateProjectionMatrix();
     engine.rush += ((calm.matches ? 0 : Math.max(0, v - 45) / 30 + (boosting ? 0.35 : 0)) - engine.rush) * (1 - Math.exp(-dt * 6));
     snapCamera = false;
-    focus.set(car.x + Math.sin(car.h) * 35, n.y, car.z + Math.cos(car.h) * 35);
+    focus.set(px + Math.sin(car.h) * 35, n.y, pz + Math.cos(car.h) * 35);
     engine.headlight.intensity = 260;
-    engine.headlight.position.set(car.x + Math.sin(car.h) * 1.8, n.y + 0.75, car.z + Math.cos(car.h) * 1.8);
-    engine.headlight.target.position.set(car.x + Math.sin(car.h) * 30, n.y - 0.4 + n.ty * along * 30, car.z + Math.cos(car.h) * 30);
+    engine.headlight.position.set(px + Math.sin(car.h) * 1.8, n.y + 0.75, pz + Math.cos(car.h) * 1.8);
+    engine.headlight.target.position.set(px + Math.sin(car.h) * 30, n.y - 0.4 + n.ty * along * 30, pz + Math.cos(car.h) * 30);
     s = car.near.s;
     hud(now); cam.updateMatrixWorld(); drawTags(r.players);
   } else {

@@ -97,3 +97,16 @@ h2 { font-size: clamp(38px, 5vw, 60px); }
 #state { display: block; height: 25px; font-style: normal; font-weight: 700; font-size: 20px; color: var(--amber); }
 #board li span:last-child { color: var(--dim); font-weight: 500; }
 #boost.ready { border-color: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+
+.link { display: block; text-align: center; text-decoration: none; color: var(--ink); border-radius: 4px; }
+.city { --night: #0a1016; }
+.city #hud { text-shadow: 0 1px 5px rgb(0 0 0 / .8); }
+.city #menu .alt { padding: 9px 18px; min-height: 42px; }
+#where { position: absolute; left: 28px; top: 20px; display: grid; } #where b { font-size: 46px; } #where span { font-size: 20px; } #street { font-weight: 700; }
+#round { position: absolute; left: 24px; bottom: 22px; width: 220px; height: 220px; }
+#dial { position: absolute; right: 22px; bottom: 16px; width: 240px; height: 240px; }
+.credit { margin-top: 14px; font-size: 15px; color: var(--dim); } .credit a { color: inherit; }
+.city:not([data-screen="race"]) #copy { display: none; }
+@media (pointer: coarse), (max-width: 640px), (max-height: 520px) {
+  #round { width: 120px; height: 120px; top: 64px; right: 16px; left: auto; bottom: auto; } #dial { width: 130px; height: 130px; right: 12px; bottom: 100px; } #where b { font-size: 30px; } #where span { font-size: 16px; }
+}

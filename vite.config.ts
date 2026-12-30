@@ -1,2 +1,2 @@
 import { defineConfig } from "vite";
-export default defineConfig({ build: { target: "es2022", chunkSizeWarningLimit: 1200 } });
+export default defineConfig({ build: { target: "es2022", chunkSizeWarningLimit: 4000, rolldownOptions: { input: ["index.html", "race.html"] } } });

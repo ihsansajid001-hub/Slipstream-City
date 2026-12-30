@@ -100,7 +100,7 @@ $("create").addEventListener("click", () => join({ create: true }));
 $("leave").addEventListener("click", () => toMenu());
 $("start").addEventListener("click", () => net.send({ t: "start" }));
 $("copy").addEventListener("click", async () => {
-  const link = `${location.origin}/?room=${net.room?.code}`;
+  const link = `${location.origin}/race.html?room=${net.room?.code}`;
   try { await navigator.clipboard.writeText(link); text($("copy"), "Link copied"); } catch { prompt("Copy this invite link", link); }
   setTimeout(() => text($("copy"), "Copy invite link"), 2000);
 });

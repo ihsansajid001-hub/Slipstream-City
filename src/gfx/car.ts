@@ -146,7 +146,7 @@ export class CarModel extends THREE.Group {
   private wheels: THREE.Group[] = []; private hull = new THREE.Group();
   private tail: THREE.MeshBasicMaterial; private flame: THREE.Mesh; private brake = new THREE.MeshBasicMaterial(); private spin = 0; private heat = 0;
   private roll = 0; private rollV = 0; private pitch = 0; private pitchV = 0; private speed = 0; private push = 0;
-  constructor(color: number, kind = 0) {
+  constructor(color: number, kind = 0, neon = true) {
     super();
     const { body, panels, cabin, trim, heads, tails, flames, wheels } = BODIES[kind] ?? BODIES[0];
     const { paint, under } = paints[color % paints.length];
@@ -156,7 +156,7 @@ export class CarModel extends THREE.Group {
     this.tail = new THREE.MeshBasicMaterial();
     mesh(tails, this.tail, this.hull, false);
     this.flame = mesh(flames, flameMat, this.hull, false);
-    const g = mesh(new THREE.PlaneGeometry(4.4, 7).rotateX(-Math.PI / 2), under, this, false); g.position.y = 0.06; g.renderOrder = 2;
+    if (neon) { const g = mesh(new THREE.PlaneGeometry(4.4, 7).rotateX(-Math.PI / 2), under, this, false); g.position.y = 0.06; g.renderOrder = 2; }
     for (const [x, z] of wheels) {
       const w = new THREE.Group(); w.position.set(x + Math.sign(x) * 0.04, 0.36, z); w.rotation.order = "YXZ";
       mesh(tyre, rubber, w); mesh(rim, alloy, w, false); mesh(disc, this.brake, w, false);

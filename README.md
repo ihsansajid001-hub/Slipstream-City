@@ -1,6 +1,6 @@
 # Slipstream City
 
-An online racing game for the browser: up to eight drivers, three laps of a neon coast road that dives through a glass tunnel under the sea.
+Drive the real streets of Kuala Lumpur in your browser, alone or with up to eight friends, while the day turns to evening and the weather changes. There is also a separate neon coast race for up to eight drivers.
 
 ## Run it
 
@@ -35,16 +35,14 @@ Your quickest lap is saved on your device and drives along as a ghost, one for e
 
 Gamepads and touch screens work too.
 
-## The open city (in progress)
+## The city
 
-The next version of the game is free driving in central Kuala Lumpur, at real scale. So far the map, driving, traffic paths and online rooms work on the server and in tests; the city is not drawn on screen yet, so the game you can play today is still the coast race.
+Central Kuala Lumpur at real scale, about 3.8 by 3.2 km round KLCC: 185 km of streets, 23 km of them raised on flyovers, and 6,127 buildings from the Petronas Towers to Merdeka 118. A full day passes in 24 minutes. In the city, T moves the clock on three hours and R takes you back to the start.
 
-- About 3.8 by 3.2 km around KLCC: 185 km of streets, 23 km of them raised on flyovers, and 6,127 buildings, from the Petronas Towers to Merdeka 118.
-- `shared/kl-map.js` holds the map and `scripts/build-map.ts` makes it from an OpenStreetMap extract. Where the source has no height for a building, the script estimates one.
-- `shared/city.ts` answers what is road, what is solid and how high the ground is. It also places trees, lamps, parked cars, repair shops and left-hand traffic.
-- `shared/clock.ts` runs a full day in 24 minutes, with changing weather, the same for everyone online.
-
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/).
+- `shared/kl-map.js` holds the map and `scripts/build-map.ts` makes it from an OpenStreetMap extract. Where the source has no height for a building, the script estimates one. Building fronts are drawn by the game, so they are not copies of the real ones.
+- `shared/city.ts` answers what is road, what is solid and how high the ground is.
+- `shared/clock.ts` sets the time and weather, the same for everyone online.
+- `src/city/` draws it all.
 
 ## How multiplayer works
 
@@ -54,19 +52,19 @@ Rooms live in memory: run a single server instance, and a restart ends current r
 
 ## The 12 effects
 
-| # | Effect | Where to see it | Code |
+| # | Effect | Where to see it in the city | Code in `src/city/` |
 |---|---|---|---|
-| 1 | Procedural noise | Puddles, terrain, clouds, waves, mist | `src/gfx/glsl.ts`, `textures.ts` |
-| 2 | Normal mapping | Asphalt grain, ground, concrete, rocks | `textures.ts` |
-| 3 | Roughness maps | Dry asphalt against slick puddles | `textures.ts`, `world.ts` |
-| 4 | Ambient occlusion | Under cars, along barriers | `engine.ts` (`aoMat`) |
-| 5 | Soft directional shadows | Moon shadows of palms and cars | `engine.ts` (`moon`) |
-| 6 | Subsurface scattering | Palm leaves against the light, jellyfish | `world.ts` (palms, jellyfish) |
-| 7 | Planar reflections | Wet road and sea | `engine.ts` (`reflect`) |
-| 8 | Water caustics | Tunnel road and sea bed | `glsl.ts` (`caustic`) |
-| 9 | Fresnel rim lighting | Edges of the cars | `car.ts` |
-| 10 | Volumetric fog | Glow round lamps, light shafts under water | `engine.ts` (`fogMat`) |
-| 11 | Emissive bloom | Neon, tail lights, windows | `engine.ts` (`bloom`) |
+| 1 | Procedural noise | Puddles, clouds, worn tarmac, stains | `light.ts` (`bakeNoise`) |
+| 2 | Normal mapping | Tarmac grain, paving, grass, ripples | `streets.ts` |
+| 3 | Roughness maps | Dry tarmac against slick puddles | `streets.ts` |
+| 4 | Ambient occlusion | Under cars, where walls meet the ground | `engine.ts` (`aoMat`) |
+| 5 | Soft directional shadows | Sun and moon shadows of towers, trees, cars | `engine.ts`, `light.ts` |
+| 6 | Subsurface scattering | Sunlight through leaves | `props.ts` |
+| 7 | Planar reflections | Puddles, wet roads, park lakes | `engine.ts` (`reflect`) |
+| 8 | Water caustics | Park lakes and pools | `streets.ts` |
+| 9 | Fresnel rim lighting | Edges of the cars | `../gfx/car.ts` |
+| 10 | Volumetric fog | Haze between towers, glow round street lamps | `engine.ts` (`fogMat`) |
+| 11 | Emissive bloom | Lit windows, shop signs, tail lights | `engine.ts` (`bloom`) |
 | 12 | ACES filmic tone mapping | The whole picture | `engine.ts` (`outMat`) |
 
 All 12 stay on at every graphics level; lower levels use less resolution and fewer samples.
@@ -76,3 +74,8 @@ All 12 stay on at every graphics level; lower levels use less resolution and few
 `npm test` drives the car model round the track, runs a full two-player race against a real server, then checks that the streets of Kuala Lumpur are open and that two people can meet in the city.
 
 It needs a host that keeps a Node process running with WebSockets (Render, Railway, Fly.io or any server); serverless hosts such as Vercel will not work. Use the `Dockerfile`, or `npm run build` then `npm start`. The server listens on `PORT`.
+
+## Credits
+
+- Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/).
+- Ground and wall photos from [Poly Haven](https://polyhaven.com) and the glass front from [ambientCG](https://ambientcg.com), both CC0.

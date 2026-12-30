@@ -12,7 +12,7 @@ const DIST = resolve(import.meta.dirname, "../dist");
 const MAX_ROOMS = 200;
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
-  ".woff2": "font/woff2", ".woff": "font/woff",
+  ".woff2": "font/woff2", ".woff": "font/woff", ".jpg": "image/jpeg", ".glb": "model/gltf-binary",
 };
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;

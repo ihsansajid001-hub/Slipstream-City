@@ -1,0 +1,148 @@
+import "@fontsource/saira-condensed/500.css";
+import "@fontsource/saira-condensed/700.css";
+import "@fontsource/saira-condensed/800.css";
+import "../style.css";
+import * as THREE from "three";
+import { CARS, carAt } from "../../shared/cars.ts";
+import { ground, repairs, roadAt, spawn, touch } from "../../shared/city.ts";
+import { hourAt, weatherAt } from "../../shared/clock.ts";
+import { BOOST, COLOR_NAMES, COLORS, DRIFT, type PlayerInfo, type RoomInfo } from "../../shared/protocol.ts";
+import { Sound } from "../audio.ts";
+import { CarPhysics } from "../car-physics.ts";
+import { CarModel } from "../gfx/car.ts";
+import type { Quality } from "../gfx/engine.ts";
+import { shared } from "../gfx/patch.ts";
+import { Rain } from "../gfx/rain.ts";
+import { Smoke } from "../gfx/smoke.ts";
+import { lookingBehind, readControls, touch as touchScreen } from "../input.ts";
+import { Net } from "../net.ts";
+import { CityEngine } from "./engine.ts";
+import { drawDial, drawMap } from "./hud.ts";
+import { setTime, U } from "./light.ts";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const text = (el: Element, s: string) => { if (el.textContent !== s) el.textContent = s; };
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+await document.fonts.load("800 82px 'Saira Condensed'").catch(() => {});
+await new Promise((r) => setTimeout(r, 30)); // let the loading message show before the heavy work
+const canvas = $<HTMLCanvasElement>("view");
+let engine: CityEngine;
+try { engine = new CityEngine(canvas); }
+catch (e) { text($("loading"), "This game needs WebGL 2. Turn on hardware acceleration in your browser, or try another browser."); throw e; }
+
+const net = new Net(), sound = new Sound(), car = new CarPhysics(), smoke = new Smoke(), rain = new Rain(), models = new Map<number, CarModel>(), heights = new Map<number, number>();
+car.world = { touch, ground }; engine.scene.add(smoke, rain);
+let me: PlayerInfo | undefined, screenName = "loading", lastSent = 0, placed = false;
+let room = new URLSearchParams(location.search).get("room")?.toUpperCase();
+
+// ---------- menu ----------
+function show(s: string) { if (s !== screenName) { screenName = s; document.body.dataset.screen = s; if (s === "race" && document.activeElement instanceof HTMLElement) document.activeElement.blur(); } }
+const nameInput = $<HTMLInputElement>("name"); nameInput.value = localStorage.getItem("name") ?? ""; if (room) text($("quick"), `Join city ${room}`);
+let color = Number(localStorage.getItem("color") ?? 0); if (!(color in COLORS)) color = 0;
+$("colors").append(...COLORS.map((c, i) => { const b = document.createElement("input"); b.type = "radio"; b.name = "color"; b.checked = i === color; b.title = COLOR_NAMES[i]; b.setAttribute("aria-label", COLOR_NAMES[i]); b.style.setProperty("--c", c); b.addEventListener("change", () => { color = i; localStorage.setItem("color", String(i)); }); return b; }));
+let kind = Number(localStorage.getItem("car") ?? 0); if (!(kind in CARS)) kind = 0;
+const carNote = () => text($("car-note"), CARS[kind].note);
+$("car-list").append(...CARS.map((c, i) => { const label = document.createElement("label"), b = document.createElement("input"), name = document.createElement("b"), stats = document.createElement("small"); b.type = "radio"; b.name = "car"; b.checked = i === kind; name.textContent = c.name; stats.textContent = `${c.t100.toFixed(1)} s, ${c.top} km/h`; b.addEventListener("change", () => { kind = i; localStorage.setItem("car", String(i)); carNote(); }); label.append(b, name, stats); return label; })); carNote();
+const busy = (on: boolean) => { $<HTMLButtonElement>("quick").disabled = $<HTMLButtonElement>("create").disabled = on; };
+function join(create: boolean) { localStorage.setItem("name", nameInput.value.trim()); text($("notice"), ""); sound.start(); busy(true); net.connect(nameInput.value, { color, car: kind, roam: true, create, ...(room && !create ? { room } : {}) }); }
+function toMenu(message = "") { net.leave(); history.replaceState(null, "", location.pathname); me = undefined; placed = false; room = undefined; show("menu"); busy(false); text($("notice"), message); text($("quick"), "Drive"); for (const m of models.values()) m.dispose(); models.clear(); clearTags(); }
+$("join").addEventListener("submit", (e) => { e.preventDefault(); join(false); }); $("create").addEventListener("click", () => join(true)); $("leave").addEventListener("click", () => toMenu());
+$("copy").addEventListener("click", async () => { const link = `${location.origin}/?room=${net.room?.code}`; try { await navigator.clipboard.writeText(link); text($("copy"), "Link copied"); } catch { prompt("Copy this invite link", link); } setTimeout(() => text($("copy"), "Copy invite link"), 2000); $("copy").blur(); });
+const muteLabel = () => text($("mute"), { all: "Sound on", effects: "Music off", off: "Sound off" }[sound.mode]);
+$("mute").addEventListener("click", () => { sound.setMode(sound.mode === "all" ? "effects" : sound.mode === "effects" ? "off" : "all"); muteLabel(); $("mute").blur(); }); muteLabel();
+let note = "", noteUntil = 0; const call = (s: string, ms = 1600) => { note = s; noteUntil = performance.now() + ms; };
+
+const VIEWS = ["Near view", "Far view", "Bonnet view"]; let view = Number(localStorage.getItem("view") ?? 0) % 3 || 0;
+addEventListener("keydown", (e) => {
+  if (e.repeat || screenName !== "race" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "KeyC") { view = (view + 1) % 3; localStorage.setItem("view", String(view)); snap = true; call(VIEWS[view], 900); }
+  else if (e.code === "KeyT") { if (net.room?.host === net.id) net.send({ t: "later" }); else call("Only the host can move the clock"); }
+  else if (e.code === "KeyR") net.send({ t: "home" });
+});
+
+// ---------- graphics level ----------
+const quality = $<HTMLSelectElement>("quality"); quality.value = localStorage.getItem("quality") ?? "auto"; let slow = 0;
+const applyQuality = () => { localStorage.setItem("quality", quality.value); engine.setQuality(quality.value === "auto" ? (touchScreen ? "low" : "medium") : (quality.value as Quality)); slow = 0; };
+quality.addEventListener("change", () => { applyQuality(); quality.blur(); });
+
+// ---------- online ----------
+net.onRoom = (r: RoomInfo) => {
+  me = r.players.find((p) => p.id === net.id); if (!me) return;
+  history.replaceState(null, "", `?room=${r.code}`); car.spec = carAt(me.car);
+  for (const [id, m] of models) if (!r.players.some((p) => p.id === id)) { m.dispose(); models.delete(id); }
+  for (const p of r.players) if (!models.has(p.id)) { const m = new CarModel(p.color, p.car, false); models.set(p.id, m); engine.scene.add(m); }
+  if (!placed) { placed = true; const s = spawn(me.slot); car.set(s.x, s.z, s.h); car.boost = 0.4; snap = true; call("Selamat datang ke Kuala Lumpur", 3200); }
+  show("race");
+};
+net.onFix = (x, z, h) => { const y = ground(x, z, car.y).y; const far = Math.hypot(x - car.x, z - car.z) > 30; car.set(x, z, h, y); if (far) snap = true; };
+net.onClose = (why) => toMenu(why);
+
+const tags = new Map<number, HTMLElement>(), spot = new THREE.Vector3();
+function clearTags() { for (const t of tags.values()) t.remove(); tags.clear(); }
+function drawTags(players: PlayerInfo[]) {
+  for (const [id, t] of tags) if (!players.some((p) => p.id === id)) { t.remove(); tags.delete(id); }
+  for (const p of players) {
+    const m = models.get(p.id); if (!m || p.id === net.id) continue; let t = tags.get(p.id);
+    if (!t) { t = document.createElement("span"); t.textContent = p.name; t.style.borderColor = COLORS[p.color]; $("tags").append(t); tags.set(p.id, t); }
+    const far = spot.copy(m.position).distanceTo(engine.camera.position); spot.y += 1.75; spot.project(engine.camera); const seen = spot.z < 1 && far > 7 && far < 140 && Math.abs(spot.x) < 1.1;
+    t.style.opacity = seen ? String(Math.min(1, (140 - far) / 30)) : "0"; if (seen) t.style.transform = `translate(${((spot.x + 1) / 2) * innerWidth}px, ${((1 - spot.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
+  }
+}
+
+// ---------- main loop ----------
+const camPos = new THREE.Vector3(), look = new THREE.Vector3(), want = new THREE.Vector3(), focus = new THREE.Vector3(), solo = { hour: null as number | null, cloud: null as number | null, rain: null as number | null, wet: null as number | null };
+let camH = 0, snap = true, reversed = false, last = performance.now(), acc = 0, shake = 0, slowHud = 0, frames = 0, pace = 1 / 60;
+/** Pulls the camera in when a building is between it and the car. */
+function clearView(x: number, z: number, dx: number, dz: number, back: number, y: number) { for (let d = 1.5; d <= back; d += 0.5) { const h = touch(x - dx * d, z - dz * d, 0.35, y); if (h && h.depth > 0.1) return Math.max(1.8, d - 0.6); } return back; }
+const kindOfSky = (c: number, r: number) => (r > 0.3 ? "Rain" : c > 0.7 ? "Cloudy" : "Clear");
+
+function frame(t: number) {
+  requestAnimationFrame(frame);
+  const raw = (t - last) / 1000, dt = Math.min(0.1, Math.max(0, raw)); last = t; frames++; pace += (Math.min(raw, 0.5) - pace) * 0.05;
+  const now = net.now(), r = net.room, driving = screenName === "race" && !!me && !!r, cam = engine.camera, w = weatherAt(now), hour = solo.hour ?? hourAt(now, r?.skip ?? 0);
+  if (solo.cloud !== null) w.cloud = solo.cloud; if (solo.rain !== null) w.rain = solo.rain; if (solo.wet !== null) w.wet = solo.wet;
+  setTime(hour, w); shared.uRain.value = w.rain;
+  if (quality.value === "auto" && raw < 0.5 && document.visibilityState === "visible" && frames > 90) { slow = Math.max(0, slow + (raw > 1 / 32 ? raw : -raw * 0.7)); if (slow > 2.5 && engine.quality !== "low") { engine.setQuality(engine.quality === "high" ? "medium" : "low"); slow = 0; } }
+
+  const seen: { x: number; z: number }[] = [], dots: { x: number; z: number; color: string }[] = [];
+  if (r) for (const p of r.players) {
+    const m = models.get(p.id); if (!m || p.id === net.id) continue; const s = net.remote(p.id); m.visible = !!s; if (!s) continue;
+    const g = ground(s.x, s.z, heights.get(p.id) ?? 0), hx = Math.sin(s.h), hz = Math.cos(s.h), g2 = ground(s.x + hx * 1.5, s.z + hz * 1.5, g.y); heights.set(p.id, g.y);
+    m.pose(s.x, g.y, s.z, s.h, (g2.y - g.y) / 1.5, s.v, s.st, s.f, 0, dt); if (Math.abs(g.y - car.y) < 2) seen.push(s); dots.push({ x: s.x, z: s.z, color: COLORS[p.color] });
+    if (s.f & DRIFT && Math.random() < dt * 30) smoke.emit(s.x - hx * 1.5, g.y + 0.2, s.z - hz * 1.5, 0, 1, 0);
+  }
+  if (driving) {
+    const input = readControls(); acc = Math.min(acc + raw, 0.25); car.wet = w.rain;
+    while (acc >= 1 / 120) { acc -= 1 / 120; car.step(1 / 120, input, seen); }
+    const hx = Math.sin(car.h), hz = Math.cos(car.h), px = car.x + (hx * car.vf - hz * car.vl) * acc, pz = car.z + (hz * car.vf + hx * car.vl) * acc, y = car.y + car.climb * car.vf * acc;
+    models.get(net.id)?.pose(px, y, pz, car.h, car.climb, car.vf, car.steer, car.flags, car.vl, dt, car.wheel);
+    if (t - lastSent > 48) { lastSent = t; net.send({ t: "s", x: +car.x.toFixed(2), z: +car.z.toFixed(2), h: +car.h.toFixed(3), v: +car.vf.toFixed(1), st: +car.steer.toFixed(2), f: car.flags }); }
+    if (Math.abs(car.vl) > 6 && Math.random() < dt * 60) { const k = Math.random() < 0.5 ? 0.8 : -0.8; smoke.emit(px - hx * 1.4 - hz * k, y + 0.2, pz - hz * 1.4 + hx * k, 0, 1.2, 0); }
+    if (w.wet > 0.6 && Math.abs(car.vf) > 12 && Math.random() < dt * 45) { const k = Math.random() < 0.5 ? 0.85 : -0.85; smoke.emit(px - hx * 1.8 - hz * k, y + 0.15, pz - hz * 1.8 + hx * k, hx * car.vf * 0.3, 1.6, hz * car.vf * 0.3); }
+    if (car.bump > 0.12) { sound.hit(car.bump); shake = Math.min(1, car.bump); for (let i = 0; i < 10; i++) smoke.emit(px + hx * 1.8, y + 0.5, pz + hz * 1.8, (Math.random() - 0.5) * 9, Math.random() * 5, (Math.random() - 0.5) * 9, true); }
+    car.bump = 0; shake *= Math.exp(-dt * 7); sound.update(true, car.vf, input.gas, Math.abs(car.vl) * 0.7, !!(car.flags & BOOST));
+
+    const v = Math.abs(car.vf), boosting = !!(car.flags & BOOST), reverse = lookingBehind(), bonnet = view === 2; if (reverse !== reversed) { reversed = reverse; snap = true; }
+    const aim = car.h - 0.4 * Math.atan2(car.vl, Math.max(8, car.vf)); if (snap || bonnet) camH = bonnet ? car.h : aim; camH += Math.atan2(Math.sin(aim - camH), Math.cos(aim - camH)) * (bonnet ? 0 : 1 - Math.exp(-dt * 6.5));
+    const dir = reverse ? -1 : 1, dx = Math.sin(camH) * dir, dz = Math.cos(camH) * dir, far = (view === 1 ? 8.6 : 5.5) + v * 0.018, back = bonnet ? (reverse ? 2.6 : -0.95) : clearView(px, pz, dx, dz, far, y), up = bonnet ? 1.02 : (view === 1 ? 3 : 1.75) + (far - back) * 0.12;
+    want.set(px - dx * back, y + up - (bonnet ? 0 : car.climb * back * dir * 0.8), pz - dz * back); camPos.set(want.x, snap || bonnet ? want.y : camPos.y + (want.y - camPos.y) * (1 - Math.exp(-dt * 10)), want.z);
+    look.set(px + dx * 9, y + 1.15 + car.climb * dir * 9, pz + dz * 9); cam.position.copy(camPos);
+    if (!calm.matches) cam.position.add(want.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake * 0.35 + Math.max(0, v - 40) * 0.0006)); cam.lookAt(look);
+    const fov = 58 + (calm.matches ? 0 : v * 0.2 + (boosting ? 8 : 0)); cam.fov += (fov - cam.fov) * (snap ? 1 : 1 - Math.exp(-dt * 5)); cam.updateProjectionMatrix();
+    engine.rush += ((calm.matches ? 0 : Math.max(0, v - 40) / 32 + (boosting ? 0.35 : 0)) - engine.rush) * (1 - Math.exp(-dt * 6)); snap = false; focus.set(px + dx * 24, y, pz + dz * 24);
+    const L = engine.headlight; L.intensity = 240 * U.uNight.value; L.position.set(px + hx * 1.9, y + 0.75, pz + hz * 1.9); L.target.position.set(px + hx * 30, y - 0.6 + car.climb * 30, pz + hz * 30);
+    drawDial($<HTMLCanvasElement>("dial"), car.vf, car.boost, car.charge > 0.45, dt);
+    if (frames % 2 === 0) drawMap($<HTMLCanvasElement>("round"), px, pz, car.h, v, me!, dots);
+    if (t > slowHud) { slowHud = t + 200; const m = Math.floor(((hour % 1) * 60) / 5) * 5, road = roadAt(car.x, car.z, car.y)?.r.name; text($("clock"), `${String(Math.floor(hour)).padStart(2, "0")}:${String(m).padStart(2, "0")}`); text($("sky"), kindOfSky(w.cloud, w.rain)); if (road) text($("street"), road); }
+    text($("big"), performance.now() < noteUntil ? note : ""); $("big").classList.add("small"); cam.updateMatrixWorld(); drawTags(r!.players);
+  } else {
+    // a slow look round the towers behind the menu
+    const a = calm.matches ? 2.2 : 2.2 + t / 60000; sound.update(false, 0, 0, 0, false); engine.rush = 0; engine.headlight.intensity = 0; snap = true;
+    cam.position.set(420 + Math.sin(a) * 620, 150, -710 + Math.cos(a) * 620); cam.lookAt(420 - Math.cos(a) * 160, 175, -710 + Math.sin(a) * 160); cam.fov = 55; cam.updateProjectionMatrix(); focus.set(420, 0, -710);
+  }
+  rain.update(w.rain > 0.05 && cam.position.y < 60, cam.position, dt); sound.setRain(w.rain); smoke.update(dt, canvas.height); engine.render(t / 1000, focus);
+}
+applyQuality();
+if (import.meta.env.DEV) Object.assign(window, { game: { engine, car, net, models, solo, repairs, U, pace: () => pace } });
+requestAnimationFrame((t) => { last = t; frame(t); if (screenName === "loading") show("menu"); });

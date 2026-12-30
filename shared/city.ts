@@ -44,7 +44,7 @@ export function inside(x: number, z: number, p: P[]) {
 
 export interface OnRoad { r: Road; k: number; f: number; s: number; dist: number; lat: number; y: number; px: number; pz: number; tx: number; tz: number }
 /** Every road segment near a point, with how far it is and how high the road is there. */
-function near(x: number, z: number): OnRoad[] {
+export function near(x: number, z: number): OnRoad[] {
   const out: OnRoad[] = [];
   for (const { r, k } of segs[col(x) * ROWS + row(z)]) {
     const a = r.p[k], b = r.p[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz, l = Math.sqrt(l2), f = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2));

@@ -1,0 +1,176 @@
+// Draws the city: shadows, wet-road mirror, scene, then ambient occlusion, haze, bloom and tone mapping.
+import * as THREE from "three";
+import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { HALF_X, HALF_Z } from "../../shared/city.ts";
+import type { Quality } from "../gfx/engine.ts";
+import { buildBuildings } from "./buildings.ts";
+import { exposure, LIGHT_GLSL, U } from "./light.ts";
+import { buildProps } from "./props.ts";
+import { buildGround } from "./streets.ts";
+
+const LEVELS = {
+  high: { ratio: 1.15, msaa: 4, mirror: 0.5, shadow: 2048, steps: 14, ao: 12, reach: 330 },
+  medium: { ratio: 0.88, msaa: 2, mirror: 0.36, shadow: 1024, steps: 9, ao: 8, reach: 230 },
+  low: { ratio: 0.68, msaa: 0, mirror: 0.25, shadow: 1024, steps: 6, ao: 5, reach: 150 },
+};
+const VERT = "varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }";
+const DEPTH = /* glsl */ `varying vec2 vUv; uniform sampler2D tDepth; uniform mat4 uInvProj;
+vec3 viewAt(vec2 uv){ vec4 p=uInvProj*vec4(vec3(uv,texture2D(tDepth,uv).r)*2.-1.,1.); return p.xyz/p.w; }
+float dither(){ vec2 p=mod(floor(gl_FragCoord.xy),4.); return (mod(p.x*4.+p.y*5.,16.)+.5)/16.; }`;
+const half = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+const FAR = 700;
+
+function skyDome() {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, uniforms: U, vertexShader: "varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*modelViewMatrix*vec4(position*4000.,1.); gl_Position=p; }",
+    fragmentShader: `varying vec3 vD; ${LIGHT_GLSL}
+      void main(){ vec3 d=normalize(vD); vec3 c=skyBase(d); float m=max(dot(d,uDiscDir),0.), up=max(d.y,0.);
+        // stars and moon
+        if(uNight>.05&&d.y>.02){ vec3 s=d*170.; vec3 id=floor(s); float h=hash31(id); vec3 o=fract(s)-.5; c+=vec3(.8,.9,1.)*step(.9965,h)*smoothstep(.32,.0,length(o))*uNight*.5*smoothstep(.02,.35,d.y); }
+        float disc=smoothstep(.99985,.99993,m)*step(.02,uDiscDir.y+.06); vec3 sun=uNight>.9?vec3(.9,.95,1.)*1.4*(.75+.4*vnoise(d.xy*90.)):vec3(1.,.86,.66)*22.;
+        // drifting clouds, brighter towards the sun
+        vec2 q=d.xz/(d.y+.16)*1.5+uTime*.0035; float n=fbm(q)+.5*fbm(q*2.7+4.)*.6, cover=mix(.78,.30,uCloud), a=smoothstep(cover,cover+.24,n)*smoothstep(-.01,.12,d.y);
+        float shade=smoothstep(.0,.5,fbm(q+uDiscDir.xz*.18)+.25-n*.55); vec3 lightC=uHorizon*.8+uZenith*.35+uSunCol*.17*(uNight>.9?0.6:1.)+uGlow*pow(m,3.)*.5+vec3(.03,.022,.02)*uNight; vec3 cl=mix(lightC*.38,lightC,shade)*mix(1.,.62,uRain);
+        c+=sun*disc*(1.-a)*(1.-uRain); c=mix(c,cl,a*.93);
+        // the hills that ring the city
+        float az=atan(d.z,d.x), ridge=.028+.05*fbm(vec2(az*2.2+4.,1.))*smoothstep(-.2,.9,cos(az+.6)); c=mix(c,mix(uHorizon*vec3(.42,.5,.55),uHorizon,.35),smoothstep(ridge+.002,ridge-.002,d.y));
+        gl_FragColor=vec4(c,1.); }`,
+  }));
+  m.frustumCulled = false; m.renderOrder = -10; return m;
+}
+
+export class CityEngine {
+  renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(60, 1, 0.3, 6000);
+  headlight = new THREE.SpotLight(0xfff0d8, 0, 90, 0.55, 0.75, 1.6);
+  quality: Quality = "medium"; rush = 0;
+  private sun = new THREE.DirectionalLight(0xffffff, 1);
+  private ground = buildGround(); private city = buildBuildings(); private props = buildProps(); private dome = skyDome();
+  private main = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 2 });
+  private lit = half(); private aoRT = half(); private fogRT = half();
+  private mirror = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  private mirrorCam = new THREE.PerspectiveCamera();
+  private farRT = new THREE.WebGLRenderTarget(2048, 2048); private farCam = new THREE.OrthographicCamera(-FAR, FAR, FAR, -FAR, 1, 3200); private farAt = new THREE.Vector3(1e9, 0, 0); private farSun = new THREE.Vector3();
+  private quad = new FullScreenQuad(); private bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.34, 0.55, 1.0);
+  private pm: THREE.PMREMGenerator; private envScene = new THREE.Scene(); private envRT: THREE.WebGLRenderTarget | null = null; private envKey = "";
+  private depthU = { tDepth: { value: null as THREE.Texture | null }, uInvProj: { value: new THREE.Matrix4() } };
+  private camU = { uView: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() } };
+  private aoMat!: THREE.ShaderMaterial; private fogMat!: THREE.ShaderMaterial; private mixMat: THREE.ShaderMaterial; private outMat: THREE.ShaderMaterial;
+
+  constructor(canvas: HTMLCanvasElement) {
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" }));
+    r.toneMapping = THREE.NoToneMapping; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.info.autoReset = false;
+    this.main.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType); this.depthU.tDepth.value = this.main.depthTexture;
+    const d = (this.farRT.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType)); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; U.tFar.value = d;
+    U.tMirror.value = this.mirror.texture;
+    this.scene.add(this.dome, this.ground, this.city.group, this.city.shops, this.props.group, this.sun, this.sun.target, this.headlight, this.headlight.target);
+    this.sun.castShadow = true; const c = this.sun.shadow.camera; c.left = c.bottom = -60; c.right = c.top = 60; c.near = 1; c.far = 260;
+    this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.05; this.sun.shadow.radius = 2.5;
+    this.pm = new THREE.PMREMGenerator(r);
+    // what shiny things reflect: the sky, dark ground, and a ring of rooftops
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 24).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: U, vertexShader: "void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }", fragmentShader: `${LIGHT_GLSL} void main(){ gl_FragColor=vec4((uHorizon*.45+uSunCol*.14*max(0.,uSunDir.y))*vec3(.6,.55,.48)+vec3(.05,.035,.02)*uNight,1.); }` })); floor.position.y = -2;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(50, 50, 40, 60, 1, true), new THREE.ShaderMaterial({ side: THREE.BackSide, transparent: true, uniforms: U, vertexShader: "varying vec2 vU; varying float vY; void main(){ vU=uv; vY=position.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
+      fragmentShader: `varying vec2 vU; varying float vY; ${LIGHT_GLSL} void main(){ float k=floor(vU.x*60.),h=3.+18.*pow(hash21(vec2(k,3.)),2.5); if(vY>h) discard; vec2 w=vec2(vU.x*420.,vY*1.5); float on=step(.62,hash21(floor(w)))*step(.25,fract(w.x))*step(.3,fract(w.y)); gl_FragColor=vec4(mix(uHorizon*.45+uSunCol*.05,uHorizon,.15)*(.55+.4*hash21(vec2(k,9.)))+vec3(1.,.72,.42)*on*uNight*1.6,1.); }` }));
+    this.envScene.add(skyDome(), floor, ring);
+    this.lampMap();
+
+    this.mixMat = new THREE.ShaderMaterial({
+      uniforms: { tScene: { value: this.main.texture }, tAO: { value: this.aoRT.texture }, tFog: { value: this.fogRT.texture }, uPx: { value: new THREE.Vector2() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
+      fragmentShader: `varying vec2 vUv; uniform sampler2D tScene,tAO,tFog; uniform vec2 uPx;
+        vec4 soft(sampler2D t){ vec2 b=floor(vUv/uPx+.5)*uPx; return .25*(texture2D(t,b-uPx)+texture2D(t,b+uPx*vec2(1.,-1.))+texture2D(t,b+uPx*vec2(-1.,1.))+texture2D(t,b+uPx)); }
+        void main(){ vec3 c=min(max(texture2D(tScene,vUv).rgb,0.),vec3(40.)); float ao=soft(tAO).r; vec4 f=soft(tFog); c*=mix(ao,1.,smoothstep(1.2,3.,max(c.r,max(c.g,c.b)))); gl_FragColor=vec4(c*f.a+f.rgb,1.); }`,
+    });
+    this.outMat = new THREE.ShaderMaterial({
+      uniforms: { tIn: { value: this.lit.texture }, uRush: { value: 0 }, uExp: { value: 1 }, uHurt: { value: 0 } }, vertexShader: VERT, depthTest: false, depthWrite: false,
+      // (12) ACES filmic tone mapping (Stephen Hill's fit of the reference transform)
+      fragmentShader: `varying vec2 vUv; uniform sampler2D tIn; uniform float uRush,uExp;
+        vec3 aces(vec3 v){ v=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*v; vec3 a=v*(v+.0245786)-.000090537,b=v*(.983729*v+.4329510)+.238081; v=a/b;
+          return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
+        void main(){ vec2 d=vUv-.5; vec3 c=texture2D(tIn,vUv).rgb;
+          if(uRush>.01){ float k=uRush*smoothstep(.12,.6,length(d))*.05; for(float i=1.;i<7.;i++) c+=texture2D(tIn,vUv-d*k*i/2.).rgb; c/=7.; }
+          c*=1.-.3*pow(length(d)*1.25,2.6); c=aces(c*uExp*1.35); float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,1.08);
+          c=mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c)); float g=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); gl_FragColor=vec4(c+(g-.5)/255.,1.); }`,
+    });
+    this.setQuality("medium"); addEventListener("resize", () => this.resize());
+  }
+
+  /** Every street lamp's pool of light, painted once into a map of the city seen from above. */
+  private lampMap() {
+    const l = this.props.lamps, g = new THREE.BufferGeometry(), W = 2048, H = Math.round((W * HALF_Z) / HALF_X), rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: false });
+    g.setAttribute("position", new THREE.Float32BufferAttribute(l.flatMap((p) => [p.x / HALF_X, p.z / HALF_Z, p.y > 0.9 ? 1 : 0]), 3));
+    const pts = new THREE.Points(g, new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, vertexShader: `varying float vH; void main(){ vH=position.z; gl_Position=vec4(position.xy,0.,1.); gl_PointSize=${((40 / (HALF_X * 2)) * W).toFixed(2)}; }`, fragmentShader: "varying float vH; void main(){ float d=length(gl_PointCoord-.5)*40.; float v=1.5*pow(64./(64.+d*d),1.5)*smoothstep(20.,10.,d); gl_FragColor=vec4(v*(1.-vH),v*vH,0.,1.); }" }));
+    pts.frustumCulled = false; const s = new THREE.Scene(); s.add(pts); this.renderer.setRenderTarget(rt); this.renderer.setClearColor(0, 0); this.renderer.clear(); this.renderer.render(s, new THREE.Camera()); this.renderer.setRenderTarget(null); U.tLamp.value = rt.texture;
+  }
+
+  setQuality(q: Quality) {
+    this.quality = q; const l = LEVELS[q]; this.aoMat?.dispose(); this.fogMat?.dispose();
+    // (4) ambient occlusion from the depth buffer
+    this.aoMat = new THREE.ShaderMaterial({
+      uniforms: { ...this.depthU, uScale: { value: 1 }, uAspect: { value: 1 }, uPx: { value: new THREE.Vector2() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
+      fragmentShader: `${DEPTH} uniform float uScale,uAspect; uniform vec2 uPx; void main(){ vec3 P=viewAt(vUv); if(P.z<-160.){ gl_FragColor=vec4(1.); return; }
+        vec3 r=viewAt(vUv+vec2(uPx.x,0.))-P,l=P-viewAt(vUv-vec2(uPx.x,0.)),u=viewAt(vUv+vec2(0.,uPx.y))-P,d=P-viewAt(vUv-vec2(0.,uPx.y)); vec3 N=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(u.z)<abs(d.z)?u:d));
+        float R=1.6,rad=min(.16,R*uScale/-P.z),j=dither(),o=0.;
+        for(int i=0;i<${l.ao};i++){ float a=(float(i)+j)/${l.ao}.,t=(float(i)*2.399+j*6.283); vec3 v=viewAt(vUv+vec2(cos(t)/uAspect,sin(t))*rad*a)-P; float q=dot(v,v); o+=max(0.,dot(v,N)-.02-.002*-P.z)/(q+.05)*pow(max(0.,1.-q/(R*R)),2.); }
+        gl_FragColor=vec4(mix(max(0.,1.-o*1.5/${l.ao}.),1.,smoothstep(80.,160.,-P.z))); }`,
+    });
+    // (10) haze: walk along each view ray, gathering sunlight between the buildings and lamplight at night
+    this.fogMat = new THREE.ShaderMaterial({
+      uniforms: { ...this.depthU, ...this.camU, ...U }, vertexShader: VERT, depthTest: false, depthWrite: false,
+      fragmentShader: `${DEPTH} uniform mat4 uView; uniform vec3 uCam; ${LIGHT_GLSL}
+        void main(){ vec3 P=viewAt(vUv); float dist=length(P); bool isSky=texture2D(tDepth,vUv).r>=.99999; vec3 D=normalize((uView*vec4(P,0.)).xyz); float reach=min(dist,420.),T=1.,m=max(0.,dot(D,uSunDir)); vec3 S=vec3(0.);
+          float phase=.10+.55*pow(m,6.); vec3 amb=(uHorizon*.55+uZenith*.3)*.9;
+          for(int i=0;i<${l.steps};i++){ float f=(float(i)+dither())/${l.steps}.,a=reach*f*f,ds=reach*2.*f/${l.steps}.; vec3 p=uCam+D*a; float n=vnoise3(p*vec3(.04,.09,.04)+vec3(uTime*.1,0.,uTime*.05));
+            float den=(.00034+.0011*uRain+.0003*uNight)*exp(-max(0.,p.y-4.)*.022)*(.5+n); vec3 L=amb+uSunCol*phase*farShadow(p)+lampLight(p,vec3(0.,1.,0.))*(1.+1.2*uRain); float e=exp(-den*ds); S+=T*(1.-e)*L; T*=e; }
+          if(!isSky){ float k=1.-exp(-max(0.,dist-60.)*(.00011+.0008*uRain+.0001*uCloud)); vec3 h=normalize(vec3(D.x,max(D.y,.02),D.z)); S+=T*k*mix(skyBase(h),uHorizon,.4)*.9; T*=1.-k; } gl_FragColor=vec4(S,T); }`,
+    });
+    this.main.dispose(); this.main.samples = l.msaa; this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; this.sun.shadow.mapSize.set(l.shadow, l.shadow); this.resize();
+  }
+  resize() {
+    const l = LEVELS[this.quality]; this.renderer.setPixelRatio(Math.min(devicePixelRatio * l.ratio, l.ratio * 1.25)); this.renderer.setSize(innerWidth, innerHeight, false);
+    const s = this.renderer.getDrawingBufferSize(new THREE.Vector2()), hw = Math.max(1, s.x >> 1), hh = Math.max(1, s.y >> 1);
+    this.main.setSize(s.x, s.y); this.lit.setSize(s.x, s.y); this.aoRT.setSize(hw, hh); this.fogRT.setSize(hw, hh); this.mirror.setSize(Math.max(64, Math.round(s.x * l.mirror)), Math.max(64, Math.round(s.y * l.mirror)));
+    this.bloom.setSize(s.x, s.y); // (11)
+    this.mixMat.uniforms.uPx.value.set(1 / hw, 1 / hh); this.aoMat.uniforms.uPx.value.set(1 / s.x, 1 / s.y); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
+  }
+
+  /** Shadows of buildings over a wide area. They hardly change, so they are only redrawn now and then. */
+  private farShadows(focus: THREE.Vector3) {
+    if (focus.distanceTo(this.farAt) < 90 && this.farSun.distanceTo(U.uSunDir.value) < 0.012) return;
+    const d = U.uSunDir.value, c = this.farCam; this.farAt.copy(focus); this.farSun.copy(d);
+    c.up.set(0, 0, 1); c.position.copy(focus).setY(0).addScaledVector(d, 1500); c.lookAt(focus.x, 0, focus.z); c.updateMatrixWorld();
+    U.uFarM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);
+    const s = this.scene, u = this.ground.userData as { top: THREE.Mesh; con: THREE.Mesh }, hidden = s.children.filter((o) => o !== this.city.group && o !== this.ground && o.visible), flat = this.ground.children.filter((o) => o !== u.top && o !== u.con);
+    for (const o of [...hidden, ...flat]) o.visible = false; s.overrideMaterial = this.city.shadowMaterial;
+    const auto = this.renderer.shadowMap.enabled; this.renderer.shadowMap.enabled = false; this.renderer.setRenderTarget(this.farRT); this.renderer.clear(); this.renderer.render(s, c); this.renderer.shadowMap.enabled = auto;
+    s.overrideMaterial = null; for (const o of [...hidden, ...flat]) o.visible = true;
+  }
+  /** (7) The scene mirrored in the ground, for puddles and wet tarmac. */
+  private reflect(y: number) {
+    const cam = this.camera, v = this.mirrorCam; U.uMirrorY.value = y; U.uMirrorOn.value = cam.position.y > y + 0.1 ? 1 : 0; if (!U.uMirrorOn.value) return;
+    const flip = (p: THREE.Vector3) => p.setY(2 * y - p.y), look = flip(cam.getWorldDirection(new THREE.Vector3()).add(cam.position)); v.position.copy(cam.position); flip(v.position);
+    v.up.set(0, 1, 0).applyQuaternion(cam.quaternion); v.up.y *= -1; v.lookAt(look); v.updateMatrixWorld(); v.projectionMatrix.copy(cam.projectionMatrix);
+    U.uMirrorM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
+    const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y).applyMatrix4(v.matrixWorldInverse), c = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), e = v.projectionMatrix.elements;
+    const q = new THREE.Vector4((Math.sign(c.x) + e[8]) / e[0], (Math.sign(c.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); c.multiplyScalar(2 / c.dot(q)); e[2] = c.x; e[6] = c.y; e[10] = c.z + 1 - 0.003; e[14] = c.w; v.projectionMatrixInverse.copy(v.projectionMatrix).invert();
+    const flat = this.ground.children.filter((o) => o !== (this.ground.userData as { con: THREE.Mesh }).con); for (const o of flat) o.visible = false;
+    this.dome.position.copy(v.position); this.dome.updateMatrixWorld(); this.renderer.setRenderTarget(this.mirror); this.renderer.render(this.scene, v); for (const o of flat) o.visible = true;
+  }
+
+  render(time: number, focus: THREE.Vector3) {
+    const r = this.renderer, cam = this.camera, l = LEVELS[this.quality]; r.info.reset(); U.uTime.value = time % 3600; cam.updateMatrixWorld();
+    const sun = U.uSunDir.value, key = `${sun.x.toFixed(2)},${U.uNight.value.toFixed(1)},${U.uCloud.value.toFixed(1)},${U.uDiscDir.value.x.toFixed(2)}`;
+    if (key !== this.envKey) { this.envKey = key; const old = this.envRT; this.envRT = this.pm.fromScene(this.envScene, 0.01, 0.1, 5000, { size: 128 }); this.scene.environment = this.envRT.texture; old?.dispose(); }
+    this.sun.color.copy(U.uSunCol.value); this.sun.intensity = 1; this.props.update(cam.position.x, cam.position.z, l.reach); (this.props.halo.material as THREE.ShaderMaterial).uniforms.uH.value = r.domElement.height;
+    this.farShadows(focus);
+    // move the near shadow area in whole texels, otherwise edges shimmer
+    const texel = 120 / l.shadow, right = new THREE.Vector3().crossVectors(sun, new THREE.Vector3(0, 0, 1)).normalize(), up = new THREE.Vector3().crossVectors(right, sun), snap = (a: THREE.Vector3) => Math.round(focus.dot(a) / texel) * texel;
+    const t = this.sun.target.position.copy(right).multiplyScalar(snap(right)).addScaledVector(up, snap(up)).addScaledVector(sun, focus.dot(sun)); this.sun.position.copy(t).addScaledVector(sun, 130);
+    r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = true; this.reflect(focus.y);
+    this.dome.position.copy(cam.position); r.setRenderTarget(this.main); r.render(this.scene, cam);
+    this.depthU.uInvProj.value.copy(cam.projectionMatrixInverse); this.camU.uView.value.copy(cam.matrixWorld); this.camU.uCam.value.copy(cam.position);
+    this.aoMat.uniforms.uScale.value = cam.projectionMatrix.elements[5] * 0.5; this.aoMat.uniforms.uAspect.value = cam.aspect;
+    this.pass(this.aoMat, this.aoRT); this.pass(this.fogMat, this.fogRT); this.pass(this.mixMat, this.lit); this.bloom.render(r, this.lit, this.lit, 0, false);
+    this.outMat.uniforms.uRush.value = this.rush; this.outMat.uniforms.uExp.value = exposure; this.pass(this.outMat, null);
+  }
+  private pass(m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) { this.quad.material = m; this.renderer.setRenderTarget(to); this.quad.render(this.renderer); }
+}

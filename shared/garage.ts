@@ -16,6 +16,12 @@ export const GARAGE: CityCarSpec[] = [
   { hp: 790, ...solve({ ...base, id: "naga", name: "Naga", note: "Mid-engined supercar. Fast everywhere, forgiving nowhere.", drive: "all", mass: 1420, front: 0.43, wheelbase: 2.72, t100: 2.8, top: 296, grip: 3.05, wet: 0.86, agility: 1.06 }) },
   { hp: 1050, ...solve({ ...base, id: "garuda", name: "Garuda", note: "The fastest car in the city.", drive: "all", mass: 1380, front: 0.44, wheelbase: 2.8, t100: 2.4, top: 320, grip: 3.2, wet: 0.88, agility: 1.1 }) },
 ];
+/** Upgrade stages, 0 to 3 each. */
+export type Tune = [engine: number, tyres: number, boost: number];
+/** A car with its upgrades fitted. */
+export function tuned(i: number, [e, t, b]: Tune): CityCarSpec {
+  const c = garageAt(i); return { ...c, ...solve({ ...c, t100: c.t100 * (1 - 0.045 * e), top: c.top * (1 + 0.02 * e), grip: c.grip * (1 + 0.03 * t) }), hp: Math.round((c.hp * (1 + 0.07 * e)) / 5) * 5, tank: 1 + 0.3 * b };
+}
 export const garageAt = (i: number) => GARAGE[i] ?? GARAGE[0];
 /** The fastest any car can go in the city, in m/s, with boost. */
 export const CITY_SPEED = 104;

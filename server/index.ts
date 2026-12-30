@@ -1,7 +1,8 @@
 import { randomInt } from "node:crypto";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
+import { gzipSync } from "node:zlib";
 import { WebSocketServer, type WebSocket } from "ws";
 import { TICK_HZ, type ClientMsg } from "../shared/protocol.ts";
 import { CityRoom } from "./city-room.ts";
@@ -12,8 +13,10 @@ const DIST = resolve(import.meta.dirname, "../dist");
 const MAX_ROOMS = 200;
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
-  ".woff2": "font/woff2", ".woff": "font/woff", ".jpg": "image/jpeg", ".glb": "model/gltf-binary",
+  ".woff2": "font/woff2", ".woff": "font/woff", ".jpg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary",
 };
+
+const SQUEEZE = new Set([".html", ".js", ".css", ".svg", ".bin"]), small = new Map<string, Buffer>(); // compressed once, then kept
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 let handler: Handler = (req, res) => {
@@ -23,11 +26,14 @@ let handler: Handler = (req, res) => {
   if (path === "/health") { res.end("ok"); return; }
   const file = resolve(join(DIST, path === "/" ? "index.html" : path));
   if (!file.startsWith(DIST + sep) || !statSync(file, { throwIfNoEntry: false })?.isFile()) { res.writeHead(404).end("Not found"); return; }
+  const squeeze = SQUEEZE.has(extname(file)) && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
   res.writeHead(200, {
+    ...(squeeze ? { "Content-Encoding": "gzip" } : {}), Vary: "Accept-Encoding",
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
     "Cache-Control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",
   });
+  if (squeeze) { let z = small.get(file); if (!z) small.set(file, (z = gzipSync(readFileSync(file)))); res.end(z); return; }
   createReadStream(file).pipe(res);
 };
 

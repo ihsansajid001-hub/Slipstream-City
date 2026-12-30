@@ -54,7 +54,9 @@ The files in `public/cars` and the building fronts are made by `scripts/build-ca
 
 ### Races, police and levels
 
-Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted. Traffic is the same for everyone in a city; police and rivals are your own.
+Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser.
+
+With friends in the city, starting a race gives everyone 15 seconds to join with E; the server lines them up, counts the gates and decides who won. If nobody joins, you race computer drivers. Traffic is the same for everyone, and you see the police cars chasing other players.
 
 ## How multiplayer works
 
@@ -83,7 +85,7 @@ All 12 stay on at every graphics level; lower levels use less resolution and few
 
 ## Test and deploy
 
-`npm test` drives the car model round the track, runs a full two-player race against a real server, then checks that the streets of Kuala Lumpur are open and that two people can meet in the city.
+`npm test` drives the car model round the track, runs a full two-player race against a real server, checks the ten cars, drives all nine city races, then checks that the streets of Kuala Lumpur are open and that two people can meet, race and see each other's police in the city.
 
 It needs a host that keeps a Node process running with WebSockets (Render, Railway, Fly.io or any server); serverless hosts such as Vercel will not work. Use the `Dockerfile`, or `npm run build` then `npm start`. The server listens on `PORT`.
 

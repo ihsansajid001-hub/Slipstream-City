@@ -22,11 +22,20 @@ export interface RoomInfo {
   rain: boolean;
   /** free roam only: hours the shared clock has been moved ahead */
   skip?: number;
+  /** free roam: the race people are lining up for or driving */
+  race?: SharedRace | null;
 }
+
+export interface Racer { id: number; gate: number; finish: number | null }
+export interface SharedRace { id: number; by: number; startAt: number; racers: Racer[] }
+/** Time to join a race somebody starts in the city. */
+export const JOIN_MS = 15_000;
 
 /** id, x, z, heading, speed, steer, flags, then progress in a race or dents in the city */
 export type CarState = [number, number, number, number, number, number, number, number];
-export const DRIFT = 1, BOOST = 2, BRAKE = 4;
+export const DRIFT = 1, BOOST = 2, BRAKE = 4, SIREN = 8;
+/** Police cars travel with the players in the same list, under a number below zero. */
+export const copId = (driver: number, k: number) => -(driver * 10 + k + 1), copOwner = (id: number) => Math.floor((-id - 1) / 10);
 
 export type ClientMsg =
   | { t: "join"; name: string; color?: number; car?: number; room?: string; create?: boolean; roam?: boolean }
@@ -34,6 +43,10 @@ export type ClientMsg =
   | { t: "start" }
   /** free roam: move the clock on, or go back to the starting place */
   | { t: "later" } | { t: "home" }
+  /** free roam: start race `id`, join the one being set up, leave it, and pass gate `g` (the last one finishes) */
+  | { t: "race"; id: number; gates: number } | { t: "enter" } | { t: "quit" } | { t: "gate"; g: number }
+  /** free roam: the police cars after this driver, each [number, x, z, heading, speed, siren] */
+  | { t: "cops"; u: number[][] }
   | { t: "ping"; c: number };
 
 export type ServerMsg =

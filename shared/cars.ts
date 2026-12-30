@@ -3,6 +3,8 @@ export const G = 9.81;
 const AIR = 1.225, ROLLING = 0.013;
 
 interface Tuning {
+  /** how long the boost lasts, 1 as standard */
+  tank?: number;
   id: string; name: string; note: string;
   drive: "front" | "rear" | "all";
   mass: number; // kg

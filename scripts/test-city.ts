@@ -45,7 +45,7 @@ for (let n = 0; n < 20; n++) {
 }
 assert.ok(far > 300, "the car gets somewhere");
 
-const PORT = "3198", server = run(process.execPath, ["server/index.ts"], { env: { ...process.env, PORT }, stdio: ["ignore", "pipe", "inherit"] });
+const PORT = "3198", server = run(process.execPath, ["server/index.ts"], { env: { ...process.env, PORT, JOIN_MS: "1500" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((ok) => server.stdout.once("data", ok));
 function person(name: string, extra = {}) {
   const ws = new WebSocket(`ws://localhost:${PORT}/ws`), p = { ws, id: 0, room: null as RoomInfo | null, fixes: 0, seen: new Map<number, number[]>() };
@@ -67,6 +67,15 @@ try {
   send(s.x + 900, s.z); await until("a teleport is refused", () => a.fixes === 1);
   a.ws.send(JSON.stringify({ t: "s", x: mx, z: mz, h: 0, v: 0, st: 0, f: 0, d: 56832 })); await until("the other player sees the dents", () => b.seen.get(a.id)?.[7] === 56832);
   b.ws.send(JSON.stringify({ t: "later" })); a.ws.send(JSON.stringify({ t: "later" })); await until("time moves on for both", () => b.room?.skip === 3);
+  // police cars are seen by the others, but only near the driver they chase
+  a.ws.send(JSON.stringify({ t: "cops", u: [[0, mx + 20, mz, 1, 10, 1], [1, mx + 2000, mz, 1, 10, 1]] })); await until("the other player sees the police", () => b.seen.has(-(a.id * 10 + 1))); assert.ok(!b.seen.has(-(a.id * 10 + 2)), "police far away are refused");
+  // a race together: one starts, the other joins on the grid, gates count in order, the first one home wins
+  const say = (p: typeof a, m: object) => p.ws.send(JSON.stringify(m)), racer = (id: number) => b.room?.race?.racers.find((q) => q.id === id), pause = (ms: number) => new Promise((r) => setTimeout(r, ms)), fixed = b.fixes;
+  say(a, { t: "race", id: 0, gates: 3 }); await until("the race is offered", () => b.room?.race?.by === a.id); say(b, { t: "enter" }); await until("both are on the grid", () => b.room?.race?.racers.length === 2 && b.fixes === fixed + 1);
+  say(b, { t: "gate", g: 1 }); await pause(b.room!.race!.startAt - Date.now() + 750); assert.equal(racer(b.id)?.gate, 0, "no gate before the start");
+  say(b, { t: "gate", g: 3 }); say(b, { t: "gate", g: 1 }); say(b, { t: "gate", g: 2 }); await until("gates in order, not all at once", () => racer(b.id)?.gate === 1); await pause(720); assert.equal(racer(b.id)?.gate, 1);
+  say(b, { t: "gate", g: 2 }); await pause(720); say(b, { t: "gate", g: 3 }); await until("Bo finishes", () => racer(b.id)?.finish != null); assert.equal(racer(a.id)?.finish, null);
+  say(a, { t: "quit" }); await until("the race ends", () => b.room?.race === null);
   for (const p of [a, b, race]) p.ws.close();
 } finally { server.kill(); }
 console.log(`PASS  city: ${roads.length} roads, ${buildings.length} buildings, ${props.length} trees and lamps, ${parked.length} parked, ${traffic.length} moving cars; furthest wild drive ${Math.round(far)} m, stopped ${((stuck / 144000) * 100).toFixed(1)}% of the time`);

@@ -4,6 +4,7 @@ import { ground, HALF_X, HALF_Z, touch, traffic, trafficAt } from "../../shared/
 import { GARAGE } from "../../shared/garage.ts";
 import { around, closest, nodes, route, type Way } from "../../shared/nav.ts";
 import { type Body, type CarPhysics } from "../car-physics.ts";
+import type { SharedRace } from "../../shared/protocol.ts";
 import { career } from "./career.ts";
 import { CityCar } from "./cars.ts";
 import type { Moving } from "./crowd.ts";
@@ -11,7 +12,7 @@ import { line, Pilot, type Line } from "./pilot.ts";
 
 
 interface Loose { x: number; y: number; z: number; h: number; vx: number; vz: number; spin: number; age: number }
-interface Unit { pilot: Pilot; model: CityCar; chasing: boolean; plan: number; goal: number; y: number }
+interface Unit { k: number; pilot: Pilot; model: CityCar; chasing: boolean; plan: number; goal: number; y: number }
 interface Rival { pilot: Pilot; model: CityCar; skill: number; done: number; name: string }
 export interface Race { id: number; name: string; laps: string; x: number; z: number; h: number; line: Line; gates: number[]; rivals: number }
 export interface Notice { text: string; ms: number }
@@ -41,17 +42,19 @@ export class Life extends THREE.Group {
   heat = 0; private units: Unit[] = []; private chase = 0; private hidden = 0; private held = 0; private patrol = 4; private peace = 0; private lost = 0; /** 0 to 1 while nearly caught, and while nearly away */ caught = 0; away = 0;
   // race
   race: Race | null = null; count = 0; clock = 0; gate = 0; place = 1; private field: Rival[] = []; private over = 0;
-  near: Race | null = null; notices: Notice[] = [];
+  near: Race | null = null; /** set while racing other people */ shared: SharedRace | null = null; private mine = 0; private told = 0; private ask = 0;
+  /** says to the server that a gate is passed */ onGate = (_: number) => {}; notices: Notice[] = [];
   private loose = new Map<number, Loose>(); private close: number[] = []; private scan = 0; private meter = 0; private marks: THREE.Mesh[] = []; private gateMesh: THREE.Mesh;
+  private blue!: THREE.ShaderMaterial;
   constructor() {
     super();
-    const glow = (r: number, g: number, b: number) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(r, g, b) } }, vertexShader: "varying float vY; void main(){ vY=uv.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }", fragmentShader: "uniform vec3 c; varying float vY; void main(){ gl_FragColor=vec4(c*pow(1.-vY,2.2),1.); }" });
+    const glow = (r: number, g: number, b: number) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(r, g, b) } }, vertexShader: "varying float vY,vFar; void main(){ vY=uv.y; vec4 p=modelViewMatrix*vec4(position,1.); vFar=length((modelViewMatrix*vec4(0.,2.,0.,1.)).xyz); gl_Position=projectionMatrix*p; }", fragmentShader: "uniform vec3 c; varying float vY,vFar; void main(){ gl_FragColor=vec4(c*pow(1.-vY,2.2)*smoothstep(9.,24.,vFar),1.); }" });
     const ring = new THREE.CylinderGeometry(4.6, 4.6, 5, 40, 1, true).translate(0, 2.5, 0), blue = glow(0.1, 0.75, 0.9), gold = glow(0.9, 0.55, 0.08);
-    for (const r of races) { const m = new THREE.Mesh(ring, career.wins.has(r.id) ? blue : gold); m.position.set(r.x, 0.05, r.z); this.marks.push(m); this.add(m); }
+    this.blue = blue; for (const r of races) { const m = new THREE.Mesh(ring, career.wins.has(r.id) ? blue : gold); m.position.set(r.x, 0.05, r.z); this.marks.push(m); this.add(m); }
     this.gateMesh = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 9, 40, 1, true).translate(0, 4.5, 0), glow(0.1, 0.9, 0.55)); this.gateMesh.visible = false; this.add(this.gateMesh);
   }
   private say(text: string, ms = 2200) { this.notices.push({ text, ms }); }
-  private earn(xp: number, win = -1) { const r = career.earn(xp, win); if (r.level) this.say(`Driver level ${r.level}`, 2600); for (const c of r.cars) this.say(`New car: ${c}`, 3600); }
+  private earn(xp: number, win = -1, cash = 0) { const r = career.earn(xp, win, cash); if (cash) this.say(`RM ${cash} earned`, 1800); if (r.level) this.say(`Driver level ${r.level}`, 2600); for (const c of r.cars) this.say(`New car: ${c}`, 3600); }
 
   /** Everything solid that moves, for the player's car to bump into. Call once a frame before the player drives. */
   begin(x: number, z: number, seconds: number, dt: number, night: number) {
@@ -92,7 +95,7 @@ export class Life extends THREE.Group {
   private spawnUnit(me: CarPhysics, look: THREE.Vector3, chasing: boolean) {
     const near = chasing ? 90 : 130, far = chasing ? 210 : 260, list = around(me.x, me.z, far).filter((n) => { const q = nodes[n], dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz); return d > near && q.c <= 4 && q.w > 6 && q.y < 0.5 && (d > 190 || (dx * look.x + dz * look.z) / d < 0.35) && !this.units.some((u) => Math.hypot(u.pilot.car.x - q.x, u.pilot.car.z - q.z) < 12); });
     if (!list.length) return; const n = nodes[list[Math.floor(Math.random() * list.length)]], to = nodes[n.e[0]?.to ?? 0], pilot = new Pilot(GARAGE[[2, 3, 4, 6, 7, 9][this.heat]]);
-    pilot.car.set(n.x, n.z, Math.atan2(to.x - n.x, to.z - n.z), n.y); const model = new CityCar(0, "polis", "", true); this.add(model); this.units.push({ pilot, model, chasing, plan: 0, goal: -1, y: n.y });
+    pilot.car.set(n.x, n.z, Math.atan2(to.x - n.x, to.z - n.z), n.y); const model = new CityCar(0, "polis", "", true); this.add(model); let k = 0; while (this.units.some((u) => u.k === k)) k++; this.units.push({ k, pilot, model, chasing, plan: 0, goal: -1, y: n.y });
   }
   private drop(u: Unit) { u.model.dispose(); this.units.splice(this.units.indexOf(u), 1); }
   private police(me: CarPhysics, v: { vx: number; vz: number }, speed: number, dt: number, look: THREE.Vector3, hitCop: boolean, hitCar: boolean) {
@@ -105,7 +108,7 @@ export class Life extends THREE.Group {
       this.chase += dt; const want = Math.min(4, 1 + this.heat); if (this.units.length < want && (this.lost -= dt) < 0) { this.lost = 2.5; this.spawnUnit(me, look, true); }
       const up = Math.min(5, 1 + Math.floor(this.chase / 38)); if (up > this.heat) { this.heat = up; this.say(`Heat ${up}`, 1400); }
       this.hidden = first > 110 ? this.hidden + dt : Math.max(0, this.hidden - dt * 3); this.held = speed < 3 && first < 9 ? this.held + dt : Math.max(0, this.held - dt * 1.5); this.away = this.hidden / (10 + this.heat * 3); this.caught = this.held / 3;
-      if (this.caught >= 1) { this.say("Busted", 3600); this.calm(); } else if (this.away >= 1) { this.say("You lost them", 2800); this.earn(60 + this.heat * 70); this.calm(); }
+      if (this.caught >= 1) { const fine = career.fine(100 + this.heat * 80); this.say(fine ? `Busted. RM ${fine} fine` : "Busted", 3600); this.calm(); } else if (this.away >= 1) { this.say("You lost them", 2800); this.earn(60 + this.heat * 70, -1, 50 + this.heat * 90); this.calm(); }
     }
     for (const { u, d } of cars) {
       if (!this.units.includes(u)) continue; const c = u.pilot.car; u.plan -= dt;
@@ -127,8 +130,8 @@ export class Life extends THREE.Group {
 
   // ---------- races ----------
   /** Starts the race whose marker the car is on. */
-  startRace(me: CarPhysics) {
-    const r = this.near; if (!r || this.race) return; if (this.heat) { this.say("Lose the police first"); return; } this.race = r; this.count = 3.6; this.clock = 0; this.gate = 0; this.over = 0; this.place = r.rivals + 1; for (const u of [...this.units]) this.drop(u);
+  startRace(me: CarPhysics, r = this.near) {
+    if (!r || this.race) return; if (this.heat) { this.say("Lose the police first"); return; } this.race = r; this.count = 3.6; this.clock = 0; this.gate = 0; this.over = 0; this.place = r.rivals + 1; for (const u of [...this.units]) this.drop(u);
     for (let i = 0; i < r.rivals; i++) {
       // the grid is ahead of the marker, two by two
       const k = Math.min(r.line.x.length - 2, 2 + Math.floor(i / 2) * 2), hx = r.line.x[k + 1] - r.line.x[k], hz = r.line.z[k + 1] - r.line.z[k], l = Math.hypot(hx, hz) || 1, side = i % 2 ? 1.9 : -1.9, x = r.line.x[k] - (hz / l) * side, z = r.line.z[k] + (hx / l) * side, car = Math.min(9, Math.max(0, r.id + (i === 0 ? 1 : i === 1 ? 0 : 1)));
@@ -136,7 +139,25 @@ export class Life extends THREE.Group {
     }
     me.vf = me.vl = 0; this.say(`${r.name}, ${r.laps}`, 1500);
   }
-  stopRace(why = "") { if (!this.race) return; for (const r of this.field) r.model.dispose(); this.field = []; this.race = null; this.count = 0; this.gateMesh.visible = false; if (why) this.say(why); }
+  /** Lines up for, follows and ends a race against other people, as the server tells it. */
+  sync(s: SharedRace | null, id: number, me: CarPhysics, now: number) {
+    const mine = s?.racers.find((p) => p.id === id);
+    if (s && mine) {
+      if (!this.shared) { this.stopRace(); for (const u of [...this.units]) this.drop(u); this.calm(); this.race = races[s.id] ?? null; if (!this.race) return; this.count = Math.max(0.01, (s.startAt - now) / 1000); this.clock = this.gate = this.over = 0; this.told = 0; this.say(`${this.race.name}, ${this.race.laps}`, 1500); }
+      this.shared = s; this.mine = id;
+      if (mine.finish !== null && !this.told && this.race) { this.told = 1; const place = s.racers.filter((p) => p.finish !== null && p.finish <= mine.finish!).length, r = this.race; this.place = place; if (place === 1) this.won(r); else { this.say(`Finished ${place} of ${s.racers.length}`, 3000); this.earn(90 + r.id * 25, -1, 120 + r.id * 50); } }
+    } else if (this.shared) {
+      // nobody joined: race the computer drivers instead
+      const r = this.race, alone = this.shared.racers.length < 2 && this.count > 0; this.shared = null; if (r && alone) { this.stopRace(); this.startRace(me, r); } else if (this.told) this.over = 3; else this.stopRace(this.clock > 5 ? "Race over" : "The race was called off");
+    }
+  }
+  get racers() { return this.shared ? this.shared.racers.length : (this.race?.rivals ?? 0) + 1; }
+  /** The police cars, for the server to show to everyone. */
+  copList() { return this.units.map((u) => { const c = u.pilot.car; return [u.k, +c.x.toFixed(2), +c.z.toFixed(2), +(c.h % 6.2832).toFixed(3), +c.vf.toFixed(1), u.chasing ? 1 : 0]; }); }
+  /** `where` gives the place of another player, to rank people between two gates. */
+  where = (_: number): { x: number; z: number } | null => null;
+  private won(r: Race) { const again = career.wins.has(r.id); this.say(`You won ${r.name}`, 3200); this.earn(again ? 120 + r.id * 40 : 300 + r.id * 130, r.id, again ? 200 + r.id * 90 : 500 + r.id * 300); this.marks[r.id].material = this.blue; }
+  stopRace(why = "") { this.shared = null; if (!this.race) return; for (const r of this.field) r.model.dispose(); this.field = []; this.race = null; this.count = 0; this.gateMesh.visible = false; if (why) this.say(why); }
   get waiting() { return !!this.race && this.count > 0; }
   private racing(me: CarPhysics, dt: number) {
     const r = this.race; if (!r) return; const l = r.line;
@@ -144,9 +165,12 @@ export class Life extends THREE.Group {
     if (!this.over) this.clock += dt;
     // how far along the player is: the last gate, plus the way towards the next one
     const g = r.gates[Math.min(this.gate, r.gates.length - 1)], gx = l.x[g], gz = l.z[g], left = Math.hypot(gx - me.x, gz - me.z), mine = l.s[g] - left;
-    if (!this.over && left < 13) { this.gate++; if (this.gate >= r.gates.length) this.finish(r); }
+    if (!this.over && left < 13) { this.gate++; if (this.shared) { if (this.gate >= r.gates.length) this.over = 60; } else if (this.gate >= r.gates.length) this.finish(r); }
     this.gateMesh.visible = !this.over; const show1 = r.gates[Math.min(this.gate, r.gates.length - 1)]; this.gateMesh.position.set(l.x[show1], 0.05, l.z[show1]);
+    // tell the server about each gate until it agrees, so a lost message never costs anyone the race
+    const known = this.shared?.racers.find((p) => p.id === this.mine)?.gate ?? 0; if (this.shared && known < this.gate && (this.ask -= dt) < 0) { this.ask = 0.25; this.onGate(known + 1); }
     let ahead = 0;
+    if (this.shared && !this.told) for (const p of this.shared.racers) if (p.id !== this.mine) { const g2 = r.gates[Math.min(p.gate, r.gates.length - 1)], w = this.where(p.id), at = l.s[g2] - (w ? Math.hypot(l.x[g2] - w.x, l.z[g2] - w.z) : 0); if (p.finish !== null || (!this.over && at > mine)) ahead++; }
     for (const f of this.field) {
       const c = f.pilot.car, gap = f.pilot.s - mine, others: Body[] = [{ x: me.x, z: me.z, ...speedOf(me) }, ...this.bodies.filter((b) => Math.hypot(b.x - c.x, b.z - c.z) > 0.6 && Math.abs(b.x - c.x) < 45 && Math.abs(b.z - c.z) < 45)];
       // rivals ease off a little when far in front and push when behind, so the race stays close
@@ -155,12 +179,12 @@ export class Life extends THREE.Group {
       if (!f.done && (f.pilot.lost > 25 || f.pilot.stuck > 1.5) && Math.hypot(c.x - me.x, c.z - me.z) > 35) { const k = Math.min(l.x.length - 3, f.pilot.at + 3); c.set(l.x[k], l.z[k], Math.atan2(l.x[k + 1] - l.x[k], l.z[k + 1] - l.z[k]), 0); c.vf = 8; f.pilot.stuck = 0; f.pilot.at = k; }
       if (f.done || f.pilot.s > mine) ahead++; show(f.pilot, f.model, dt, false); f.model.visible = Math.hypot(c.x - me.x, c.z - me.z) < 280;
     }
-    if (!this.over) this.place = ahead + 1; else if ((this.over -= dt) <= 0) this.stopRace();
+    if (this.shared && this.over) { if (!this.told) this.place = ahead + 1; } else if (!this.over) this.place = ahead + 1; else if ((this.over -= dt) <= 0) this.stopRace();
   }
   private finish(r: Race) {
-    this.place = this.field.filter((f) => f.done).length + 1; this.over = 5; const again = career.wins.has(r.id);
-    if (this.place === 1) { this.say(`You won ${r.name}`, 3200); this.earn(again ? 120 + r.id * 40 : 300 + r.id * 130, r.id); (this.marks[r.id] as THREE.Mesh).material = (this.gateMesh.material as THREE.ShaderMaterial); }
-    else { this.say(`Finished ${this.place} of ${r.rivals + 1}. Win to unlock the next car`, 3400); this.earn(60 + r.id * 20); }
+    this.place = this.field.filter((f) => f.done).length + 1; this.over = 5;
+    if (this.place === 1) this.won(r);
+    else { this.say(`Finished ${this.place} of ${r.rivals + 1}. Win to unlock the next car`, 3400); this.earn(60 + r.id * 20, -1, 80 + r.id * 40); }
   }
   /** Police and rivals for the map. */
   dots() { return [...this.units.filter((u) => u.chasing).map((u) => ({ x: u.pilot.car.x, z: u.pilot.car.z, color: Math.floor(performance.now() / 260) % 2 ? "#ff3b3b" : "#3b7bff" })), ...this.field.map((f) => ({ x: f.pilot.car.x, z: f.pilot.car.z, color: "#ffb020" }))]; }

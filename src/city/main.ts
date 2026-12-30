@@ -3,10 +3,10 @@ import "@fontsource/saira-condensed/700.css";
 import "@fontsource/saira-condensed/800.css";
 import "../style.css";
 import * as THREE from "three";
-import { GARAGE, garageAt } from "../../shared/garage.ts";
+import { GARAGE, garageAt, tuned } from "../../shared/garage.ts";
 import { ground, repairAt, repairs, roadAt, spawn, touch } from "../../shared/city.ts";
 import { hourAt, weatherAt } from "../../shared/clock.ts";
-import { BOOST, COLOR_NAMES, COLORS, DRIFT, type PlayerInfo, type RoomInfo } from "../../shared/protocol.ts";
+import { BOOST, COLOR_NAMES, COLORS, copOwner, DRIFT, SIREN, type PlayerInfo, type RoomInfo } from "../../shared/protocol.ts";
 import { Sound } from "../audio.ts";
 import { CarPhysics } from "../car-physics.ts";
 import type { Quality } from "../gfx/engine.ts";
@@ -36,7 +36,7 @@ catch (e) { text($("loading"), "This game needs WebGL 2. Turn on hardware accele
 
 const net = new Net(), sound = new Sound(), car = new CarPhysics(), smoke = new Smoke(), rain = new Rain(), crowd = new Crowd(), life = new Life(), models = new Map<number, CityCar>(), heights = new Map<number, number>();
 car.world = { touch, ground }; engine.scene.add(smoke, rain, crowd, life);
-let me: PlayerInfo | undefined, screenName = "loading", lastSent = 0, placed = false;
+let me: PlayerInfo | undefined, screenName = "loading", lastSent = 0, lastCops = 0, copsOut = false, placed = false; const cops = new Map<number, CityCar>();
 let room = new URLSearchParams(location.search).get("room")?.toUpperCase();
 
 // ---------- menu ----------
@@ -45,10 +45,13 @@ const nameInput = $<HTMLInputElement>("name"); nameInput.value = localStorage.ge
 let color = Number(localStorage.getItem("color") ?? 0); if (!(color in COLORS)) color = 0;
 $("colors").append(...COLORS.map((c, i) => { const b = document.createElement("input"); b.type = "radio"; b.name = "color"; b.checked = i === color; b.title = COLOR_NAMES[i]; b.setAttribute("aria-label", COLOR_NAMES[i]); b.style.setProperty("--c", c); b.addEventListener("change", () => { color = i; localStorage.setItem("color", String(i)); }); return b; }));
 let kind = Number(localStorage.getItem("cityCar") ?? 0); if (!(kind in GARAGE) || !career.open(kind)) kind = 0;
-const carNote = () => { const c = GARAGE[kind]; text($("car-note"), `${c.note} 0 to 100 in ${c.t100.toFixed(1)} s, ${c.top} km/h.`); };
+const carNote = () => { const c = tuned(kind, career.tunes[kind]); text($("car-note"), `${c.note} ${c.hp} HP, 0 to 100 in ${c.t100.toFixed(1)} s, ${Math.round(c.top)} km/h.`); drawTune(); };
+/** Three upgrades for the chosen car, paid for with prize money. */
+const parts = ["Engine", "Tyres", "Boost"].map((name, k) => { const b = document.createElement("button"); b.type = "button"; b.append(name, document.createElement("small")); b.addEventListener("click", () => { if (career.buy(kind, k)) { garageDoors(); b.focus(); } }); return b; }); $("tune").append(...parts);
+function drawTune() { parts.forEach((b, k) => { const p = career.price(kind, k), l = career.tunes[kind][k]; text(b.lastElementChild!, p ? `${l} of 3, RM ${p}` : "3 of 3, full"); b.disabled = !p || p > career.cash; }); }
 $("car-list").append(...GARAGE.map((c, i) => { const label = document.createElement("label"), b = document.createElement("input"), name = document.createElement("b"), stats = document.createElement("small"); b.type = "radio"; b.name = "car"; b.checked = i === kind; name.textContent = c.name; stats.textContent = `${c.hp} HP`; b.value = String(i); b.addEventListener("change", () => { kind = i; localStorage.setItem("cityCar", String(i)); carNote(); }); label.append(b, name, stats); return label; }));
 /** Shows which cars are still locked, and what opens them. */
-function garageDoors() { for (const b of $("car-list").querySelectorAll("input")) { const i = Number(b.value), open = career.open(i); b.disabled = !open; text(b.parentElement!.querySelector("small")!, open ? `${GARAGE[i].hp} HP` : `Level ${LEVELS[i]}`); b.parentElement!.title = open ? "" : `Reach driver level ${LEVELS[i]} or win ${races[i - 1]?.name ?? "the race"}`; } text($("rank"), `Driver level ${career.level}, ${career.wins.size} of ${races.length} races won. Win a race to unlock the next car, or level up.`); carNote(); }
+function garageDoors() { for (const b of $("car-list").querySelectorAll("input")) { const i = Number(b.value), open = career.open(i); b.disabled = !open; text(b.parentElement!.querySelector("small")!, open ? `${GARAGE[i].hp} HP` : `Level ${LEVELS[i]}`); b.parentElement!.title = open ? "" : `Reach driver level ${LEVELS[i]} or win ${races[i - 1]?.name ?? "the race"}`; } text($("rank"), `Driver level ${career.level}, ${career.wins.size} of ${races.length} races won, RM ${Math.round(career.cash)}. Win a race to unlock the next car, or level up.`); carNote(); }
 garageDoors();
 const busy = (on: boolean) => { $<HTMLButtonElement>("quick").disabled = $<HTMLButtonElement>("create").disabled = on; };
 function join(create: boolean) { localStorage.setItem("name", nameInput.value.trim()); text($("notice"), ""); sound.start(); busy(true); net.connect(nameInput.value, { color, car: kind, roam: true, create, ...(room && !create ? { room } : {}) }); }
@@ -64,7 +67,7 @@ addEventListener("keydown", (e) => {
   if (e.repeat || screenName !== "race" || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === "KeyC") { view = (view + 1) % 3; localStorage.setItem("view", String(view)); snap = true; call(VIEWS[view], 900); }
   else if (e.code === "KeyT") { if (net.room?.host === net.id) net.send({ t: "later" }); else call("Only the host can move the clock"); }
-  else if (e.code === "KeyE") life.startRace(car);
+  else if (e.code === "KeyE") raceKey();
   else if (e.code === "KeyR") { life.reset(); net.send({ t: "home" }); }
 });
 
@@ -76,7 +79,7 @@ quality.addEventListener("change", () => { applyQuality(); quality.blur(); });
 // ---------- online ----------
 net.onRoom = (r: RoomInfo) => {
   me = r.players.find((p) => p.id === net.id); if (!me) return;
-  history.replaceState(null, "", `?room=${r.code}`); car.spec = garageAt(me.car);
+  history.replaceState(null, "", `?room=${r.code}`); car.spec = tuned(me.car, career.tunes[me.car]); life.sync(r.race ?? null, net.id, car, net.now());
   for (const [id, m] of models) if (!r.players.some((p) => p.id === id)) { m.dispose(); models.delete(id); }
   for (const p of r.players) if (!models.has(p.id)) { const m = new CityCar(p.color, garageAt(p.car).id, p.name); models.set(p.id, m); engine.scene.add(m); }
   if (!placed) { placed = true; const s = spawn(me.slot); car.set(s.x, s.z, s.h); car.boost = 0.4; snap = true; call("Selamat datang ke Kuala Lumpur", 3200); }
@@ -97,15 +100,23 @@ function drawTags(players: PlayerInfo[]) {
   }
 }
 
-$("go").addEventListener("click", () => { life.startRace(car); $("go").blur(); });
+$("go").addEventListener("click", () => { raceKey(); $("go").blur(); });
+life.onGate = (g) => net.send({ t: "gate", g }); life.where = (id) => net.remote(id);
+/** A race somebody else is setting up right now. */
+const invite = () => { const r = net.room?.race; return r && !life.race && r.startAt - net.now() > 900 && !r.racers.some((p) => p.id === net.id) ? r : null; };
+/** Joins a race that is being set up, or starts the one at this ring: with the others in the city, or against the computer. */
+function raceKey() {
+  if (life.race) return; const r = life.near;
+  if (invite()) net.send({ t: "enter" }); else if (r && !life.heat && !net.room?.race && (net.room?.players.length ?? 1) > 1) net.send({ t: "race", id: r.id, gates: r.gates.length }); else life.startRace(car);
+}
 const clockText = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 /** Level, race and police on the screen. */
 function drawLife() {
-  const [lv, lp] = [$("level").children[0], ($("level").querySelector("s") as HTMLElement)]; text(lv, `Level ${career.level}`); lp.style.width = `${Math.round(career.part * 100)}%`;
+  const [lv, lp] = [$("level").children[0], ($("level").querySelector("s") as HTMLElement)]; text(lv, `Level ${career.level}, RM ${Math.round(career.cash)}`); lp.style.width = `${Math.round(career.part * 100)}%`;
   const e = $("event"), r = life.race, bar = e.querySelector("s") as HTMLElement; e.dataset.kind = r ? "race" : life.heat ? "police" : "";
-  if (r) { text(e.children[0], `${life.place} / ${r.rivals + 1}`); text(e.children[1], `${clockText(life.clock)}   Gate ${Math.min(life.gate + 1, r.gates.length)} of ${r.gates.length}`); bar.style.width = `${(life.gate / r.gates.length) * 100}%`; }
+  if (r) { text(e.children[0], life.waiting && life.count > 3.6 ? String(life.racers) : `${life.place} / ${life.racers}`); text(e.children[1], life.waiting && life.count > 3.6 ? `${life.racers === 1 ? "driver" : "drivers"} ready, starts in ${Math.ceil(life.count)} s` : `${clockText(life.clock)}   Gate ${Math.min(life.gate + 1, r.gates.length)} of ${r.gates.length}`); bar.style.width = `${(life.gate / r.gates.length) * 100}%`; }
   else if (life.heat) { text(e.children[0], "★".repeat(life.heat) + "☆".repeat(5 - life.heat)); text(e.children[1], life.caught > 0.02 ? "They have you. Keep moving" : life.away > 0.02 ? "Getting away" : "Police chase"); bar.style.width = `${Math.max(life.caught, life.away) * 100}%`; bar.style.background = life.caught > life.away ? "#ff4d3d" : "#35d49a"; }
-  const go = $("go"), near = life.near; go.hidden = !near; if (near) text(go, `${touchScreen ? "Tap" : "Press E"} to race: ${near.name}, ${near.laps}`);
+  const go = $("go"), near = life.near, asked = invite(); go.hidden = !near && !asked; if (asked) text(go, `${touchScreen ? "Tap" : "Press E"} to join ${net.room!.players.find((p) => p.id === asked.by)?.name ?? "a driver"} in ${races[asked.id]?.name}, ${Math.ceil((asked.startAt - net.now()) / 1000)} s`); else if (near) text(go, `${touchScreen ? "Tap" : "Press E"} to race: ${near.name}, ${near.laps}`);
   const n = life.notices[0]; if (n && performance.now() > noteUntil) { life.notices.shift(); call(n.text, n.ms); if (n.text === "Go") sound.beep(true); else if (/^[123]$/.test(n.text)) sound.beep(false); }
 }
 
@@ -131,6 +142,9 @@ function frame(t: number) {
     m.pose(s.x, g.y, s.z, s.h, (g2.y - g.y) / 1.5, s.v, s.st, s.f, 0, dt); m.packed = s.progress; if (Math.abs(g.y - car.y) < 2) seen.push(s); dots.push({ x: s.x, z: s.z, color: COLORS[p.color] });
     if (s.f & DRIFT && Math.random() < dt * 30) smoke.emit(s.x - hx * 1.5, g.y + 0.2, s.z - hz * 1.5, 0, 1, 0);
   }
+  // police cars that are after somebody else
+  for (const id of net.latest()?.keys() ?? []) if (id < 0 && copOwner(id) !== net.id && r && !cops.has(id)) { const m = new CityCar(0, "polis", "", true); cops.set(id, m); engine.scene.add(m); }
+  for (const [id, m] of cops) { if (!r || !net.latest()?.has(id)) { m.dispose(); cops.delete(id); heights.delete(id); continue; } const s = net.remote(id); if (!s) continue; const g = ground(s.x, s.z, heights.get(id) ?? 0); heights.set(id, g.y); m.pose(s.x, g.y, s.z, s.h, 0, s.v, s.st, 0, 0, dt, 0, !!(s.f & SIREN)); if (Math.abs(g.y - car.y) < 2) seen.push(s); }
   if (driving) {
     const mine = models.get(net.id)!, input = life.waiting ? { steer: 0, gas: 0, brake: 1, drift: false, boost: false } : readControls(); if (life.waiting) car.vf = car.vl = 0; const crowdNow = life.begin(car.x, car.z, now / 1000, dt, U.uNight.value); acc = Math.min(acc + raw, 0.25); car.wet = w.rain;
     while (acc >= 1 / 120) { acc -= 1 / 120; car.step(1 / 120, input, [...seen, ...crowdNow]); }
@@ -138,6 +152,7 @@ function frame(t: number) {
     const hx = Math.sin(car.h), hz = Math.cos(car.h), px = car.x + (hx * car.vf - hz * car.vl) * acc, pz = car.z + (hz * car.vf + hx * car.vl) * acc, y = car.y + car.climb * car.vf * acc;
     models.get(net.id)?.pose(px, y, pz, car.h, car.climb, car.vf, car.steer, car.flags, car.vl, dt, car.wheel);
     if (t - lastSent > 48) { lastSent = t; net.send({ t: "s", x: +car.x.toFixed(2), z: +car.z.toFixed(2), h: +car.h.toFixed(3), v: +car.vf.toFixed(1), st: +car.steer.toFixed(2), f: car.flags, d: mine.packed }); }
+    if (r!.players.length > 1 && t - lastCops > 95) { lastCops = t; const u = life.copList(); if (u.length || copsOut) net.send({ t: "cops", u }); copsOut = u.length > 0; }
     if (Math.abs(car.vl) > 6 && Math.random() < dt * 60) { const k = Math.random() < 0.5 ? 0.8 : -0.8; smoke.emit(px - hx * 1.4 - hz * k, y + 0.2, pz - hz * 1.4 + hx * k, 0, 1.2, 0); }
     if (w.wet > 0.6 && Math.abs(car.vf) > 12 && Math.random() < dt * 45) { const k = Math.random() < 0.5 ? 0.85 : -0.85; smoke.emit(px - hx * 1.8 - hz * k, y + 0.15, pz - hz * 1.8 + hx * k, hx * car.vf * 0.3, 1.6, hz * car.vf * 0.3); }
     if (car.bump > 0.12) { sound.hit(car.bump); shake = Math.min(1, car.bump); for (let i = 0; i < 10; i++) smoke.emit(px + hx * 1.8, y + 0.5, pz + hz * 1.8, (Math.random() - 0.5) * 9, Math.random() * 5, (Math.random() - 0.5) * 9, true); }

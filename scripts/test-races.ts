@@ -19,6 +19,9 @@ assert.ok(career.open(0) && !career.open(1) && !career.open(9), "only the first 
 const won = career.earn(300, 0); assert.ok(career.open(1) && !career.open(2) && won.cars.length === 1, "winning a race opens the next car");
 career.earn(xpFor(LEVELS[9])); assert.ok(career.open(9), "the top level opens every car"); assert.ok(JSON.parse(store.get("career")!).wins.includes(0), "progress is saved");
 
+const cash = career.cash; assert.ok(!career.buy(0, 0) || cash > 0, "no money, no upgrade"); career.cash = 1e6; for (let i = 0; i < 10; i++) for (const k of [0, 1, 2]) while (career.buy(i, k)); const { tuned } = await import("../shared/garage.ts"), { CITY_SPEED } = await import("../shared/garage.ts");
+for (let i = 0; i < 10; i++) { const a = GARAGE[i], b = tuned(i, career.tunes[i]); assert.ok(b.hp > a.hp && b.t100 < a.t100 && b.grip > a.grip && b.tank === 1.9 && b.top / 3.6 < CITY_SPEED, `${a.name} gets better with upgrades`); assert.equal(career.price(i, 0), 0); }
+
 // a police car finds its way to a parked driver from ten places round the city
 let reached = 0; const marks = races.map((r) => [r.x, r.z]);
 for (const [x, z] of marks) { const near = around(x, z, 260).filter((n) => nodes[n].y < 0.4 && nodes[n].c <= 3 && Math.hypot(nodes[n].x - x, nodes[n].z - z) > 150), n = nodes[near[near.length >> 1]], p = new Pilot(GARAGE[4]); p.car.set(n.x, n.z, 0); const w = route(closest(n.x, n.z), closest(x, z)); if (!w || w.length < 2) continue; p.follow(line(w, 2.8, 0.6)); for (let t = 0; t < 45; t += 1 / 60) { p.drive(1 / 60, [], { push: 1.1 }); if (Math.hypot(p.car.x - x, p.car.z - z) < 30) { reached++; break; } } }

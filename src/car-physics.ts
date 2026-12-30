@@ -79,7 +79,7 @@ export class CarPhysics {
     const hx = Math.sin(this.h), hz = Math.cos(this.h);
     const tucked = this.vf > 25 && others.some((o) => { const dx = o.x - this.x, dz = o.z - this.z, ahead = dx * hx + dz * hz; return ahead > 3 && ahead < 24 && Math.abs(dz * hx - dx * hz) < 2; });
     this.draft = Math.max(0, Math.min(1, this.draft + (tucked ? 1.4 : -2) * dt));
-    this.boost = Math.max(0, Math.min(1, this.boost + (spending ? -0.32 : (drifting ? 0.2 : 0.025) + this.draft * 0.08) * dt));
+    this.boost = Math.max(0, Math.min(1, this.boost + (spending ? -0.32 / (spec.tank ?? 1) : (drifting ? 0.2 : 0.025) + this.draft * 0.08) * dt));
 
     // ---------- forces along the car ----------
     const speed = Math.hypot(this.vf, this.vl), v = Math.abs(this.vf);

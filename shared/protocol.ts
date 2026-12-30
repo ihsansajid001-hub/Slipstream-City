@@ -24,13 +24,13 @@ export interface RoomInfo {
   skip?: number;
 }
 
-/** id, x, z, heading, speed, steer, flags, progress */
+/** id, x, z, heading, speed, steer, flags, then progress in a race or dents in the city */
 export type CarState = [number, number, number, number, number, number, number, number];
 export const DRIFT = 1, BOOST = 2, BRAKE = 4;
 
 export type ClientMsg =
   | { t: "join"; name: string; color?: number; car?: number; room?: string; create?: boolean; roam?: boolean }
-  | { t: "s"; x: number; z: number; h: number; v: number; st: number; f: number }
+  | { t: "s"; x: number; z: number; h: number; v: number; st: number; f: number; /** free roam: dents, see CityCar.packed */ d?: number }
   | { t: "start" }
   /** free roam: move the clock on, or go back to the starting place */
   | { t: "later" } | { t: "home" }

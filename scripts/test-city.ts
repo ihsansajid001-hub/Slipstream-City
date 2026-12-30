@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn as run } from "node:child_process";
 import { WebSocket } from "ws";
-import { CARS } from "../shared/cars.ts";
+import { GARAGE } from "../shared/garage.ts";
 import { buildings, ground, HALF_X, HALF_Z, parked, pointOn, props, repairs, repairAt, roadAt, roads, spawn, touch, traffic, trafficAt } from "../shared/city.ts";
 import { hourAt, weatherAt } from "../shared/clock.ts";
 import type { RoomInfo, ServerMsg } from "../shared/protocol.ts";
@@ -31,7 +31,7 @@ for (let t = 0; t < 1e7; t += 1000) { const a = weatherAt(t), b = weatherAt(t + 
 // twenty minutes of wild driving: never inside a wall, never stuck for good, never a broken number
 let stuck = 0, far = 0;
 for (let n = 0; n < 20; n++) {
-  const c = new CarPhysics(); c.spec = CARS[n % 3]; c.world = { touch, ground }; const p = spawn(n % 8); c.set(p.x, p.z, p.h);
+  const c = new CarPhysics(); c.spec = GARAGE[n % GARAGE.length]; c.world = { touch, ground }; const p = spawn(n % 8); c.set(p.x, p.z, p.h);
   let still = 0;
   for (let i = 0; i < 60 * 120; i++) {
     const back = still > 60; if (still > 300) still = 0;
@@ -55,16 +55,18 @@ function person(name: string, extra = {}) {
 }
 const until = async (what: string, ok: () => boolean) => { const end = Date.now() + 3000; while (!ok()) { if (Date.now() > end) throw new Error(`Timed out: ${what}`); await new Promise((r) => setTimeout(r, 20)); } };
 try {
-  const a = person("Ada", { car: 1, color: 3 }), b = person("Bo", { car: 2 }), race = person("Cy", { roam: undefined });
+  const a = person("Ada", { car: 9, color: 3 }); await until("Ada is in", () => !!a.room); // the first one in is the host
+  const b = person("Bo", { car: 2 }), race = person("Cy", { roam: undefined });
   await until("two share a city", () => a.room?.players.length === 2 && a.room.code === b.room?.code);
   assert.ok(race.room === null || race.room.code !== a.room!.code, "racing and roaming are kept apart");
   const ada = b.room!.players.find((p) => p.id === a.id)!;
-  assert.deepEqual([ada.car, ada.color], [1, 3], "others see the car that was picked");
+  assert.deepEqual([ada.car, ada.color], [9, 3], "others see the car that was picked");
   const s = spawn(0), send = (x: number, z: number) => a.ws.send(JSON.stringify({ t: "s", x, z, h: 0, v: 5, st: 0, f: 0 }));
   const mx = s.x + Math.sin(s.h) * 3, mz = s.z + Math.cos(s.h) * 3;
   send(mx, mz); await until("the move is shared", () => Math.abs((b.seen.get(a.id)?.[2] ?? 0) - mz) < 0.1 && Math.abs((b.seen.get(a.id)?.[1] ?? 0) - mx) < 0.1); assert.equal(a.fixes, 0);
   send(s.x + 900, s.z); await until("a teleport is refused", () => a.fixes === 1);
-  a.ws.send(JSON.stringify({ t: "later" })); await until("time moves on for both", () => b.room?.skip === 3);
+  a.ws.send(JSON.stringify({ t: "s", x: mx, z: mz, h: 0, v: 0, st: 0, f: 0, d: 56832 })); await until("the other player sees the dents", () => b.seen.get(a.id)?.[7] === 56832);
+  b.ws.send(JSON.stringify({ t: "later" })); a.ws.send(JSON.stringify({ t: "later" })); await until("time moves on for both", () => b.room?.skip === 3);
   for (const p of [a, b, race]) p.ws.close();
 } finally { server.kill(); }
 console.log(`PASS  city: ${roads.length} roads, ${buildings.length} buildings, ${props.length} trees and lamps, ${parked.length} parked, ${traffic.length} moving cars; furthest wild drive ${Math.round(far)} m, stopped ${((stuck / 144000) * 100).toFixed(1)}% of the time`);

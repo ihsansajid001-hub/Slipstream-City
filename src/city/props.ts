@@ -1,4 +1,4 @@
-// Trees, palms, street lamps and parked cars, drawn in tiles so only the nearby ones cost anything.
+// Trees, palms and street lamps, drawn in tiles so only the nearby ones cost anything.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { HALF_X, HALF_Z, props, type Prop } from "../../shared/city.ts";

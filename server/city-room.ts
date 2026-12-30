@@ -1,9 +1,9 @@
 import type { WebSocket } from "ws";
-import { CARS } from "../shared/cars.ts";
+import { CITY_SPEED, GARAGE } from "../shared/garage.ts";
 import { ground, spawn, touch } from "../shared/city.ts";
-import { BOOST_SPEED, COLORS, MAX_PLAYERS, type CarState, type ClientMsg, type Phase, type RoomInfo, type ServerMsg } from "../shared/protocol.ts";
+import { COLORS, MAX_PLAYERS, type CarState, type ClientMsg, type Phase, type RoomInfo, type ServerMsg } from "../shared/protocol.ts";
 
-interface Driver { id: number; ws: WebSocket; name: string; color: number; car: number; slot: number; x: number; y: number; z: number; h: number; v: number; st: number; f: number; budget: number; heard: number }
+interface Driver { id: number; ws: WebSocket; name: string; color: number; car: number; slot: number; x: number; y: number; z: number; h: number; v: number; st: number; f: number; budget: number; heard: number; dents: number }
 
 /** Free roam: people drive round the city together with no start or finish. */
 export class CityRoom {
@@ -31,8 +31,8 @@ export class CityRoom {
   join(ws: WebSocket, name: string, color?: number, car?: number) {
     let slot = 0; while (this.humans.some((d) => d.slot === slot)) slot++;
     const d: Driver = {
-      id: this.nextId++, ws, name, slot, ...spawn(slot), y: 0, v: 0, st: 0, f: 0, budget: 10, heard: Date.now(),
-      color: Number.isInteger(color) && color! in COLORS ? color! : 0, car: Number.isInteger(car) && car! in CARS ? car! : 0,
+      id: this.nextId++, ws, name, slot, ...spawn(slot), y: 0, v: 0, st: 0, f: 0, budget: 10, heard: Date.now(), dents: 0,
+      color: Number.isInteger(color) && color! in COLORS ? color! : 0, car: Number.isInteger(car) && car! in GARAGE ? car! : 0,
     };
     this.humans.push(d);
     this.host ||= d.id;
@@ -58,17 +58,17 @@ export class CityRoom {
   private move(d: Driver, m: Extract<ClientMsg, { t: "s" }>) {
     if (![m.x, m.z, m.h, m.v, m.st, m.f].every(Number.isFinite)) return;
     const now = Date.now();
-    d.budget = Math.min(d.budget + ((now - d.heard) / 1000) * BOOST_SPEED * 1.15, BOOST_SPEED * 1.5); d.heard = now;
+    d.budget = Math.min(d.budget + ((now - d.heard) / 1000) * CITY_SPEED * 1.15, CITY_SPEED * 1.5); d.heard = now;
     const moved = Math.hypot(m.x - d.x, m.z - d.z);
     const y = ground(m.x, m.z, d.y).y;
     if (moved > d.budget || (touch(m.x, m.z, 0.5, y)?.depth ?? 0) > 0.8) { this.send(d, { t: "fix", x: d.x, z: d.z, h: d.h }); return; }
     d.budget -= moved; d.y = y;
     d.x = m.x; d.z = m.z; d.h = m.h % (Math.PI * 2);
-    d.v = Math.max(-20, Math.min(BOOST_SPEED * 1.1, m.v)); d.st = Math.max(-1, Math.min(1, m.st)); d.f = m.f & 7;
+    d.v = Math.max(-20, Math.min(CITY_SPEED * 1.1, m.v)); d.st = Math.max(-1, Math.min(1, m.st)); d.f = m.f & 7; d.dents = Number.isInteger(m.d) ? m.d! & 0xffff : 0;
   }
 
   tick() {
     const r = (v: number, k = 100) => Math.round(v * k) / k;
-    this.all({ t: "w", n: Date.now(), c: this.humans.map((d): CarState => [d.id, r(d.x), r(d.z), r(d.h, 1000), r(d.v), r(d.st), d.f, 0]) });
+    this.all({ t: "w", n: Date.now(), c: this.humans.map((d): CarState => [d.id, r(d.x), r(d.z), r(d.h, 1000), r(d.v), r(d.st), d.f, d.dents]) });
   }
 }

@@ -44,6 +44,14 @@ Central Kuala Lumpur at real scale, about 3.8 by 3.2 km round KLCC: 185 km of st
 - `shared/clock.ts` sets the time and weather, the same for everyone online.
 - `src/city/` draws it all.
 
+### Cars, damage and repairs
+
+Ten cars, from the 110 HP Semut to the 1,050 HP Garuda, all open for now. The names and shapes are the game's own, not real brands. `shared/garage.ts` holds their numbers.
+
+Hits leave dents and scratches where they land, crack the glass and put out lamps. A badly damaged car is slower, pulls to one side and smokes. Drive through any of the seven repair shops (green on the map) to fix it. Other players see your damage.
+
+To rebuild the car files: run `scripts/cars.py` in [Blender](https://www.blender.org) with the Khronos model, then `node scripts/build-car.ts <folder>`.
+
 ## How multiplayer works
 
 One Node server (`server/`) serves the page and runs the races over WebSockets, 20 updates a second. Each browser drives its own car, so steering is instant. The server checks every move against the top speed and the barriers, and it alone counts laps and finishing times. Other cars are drawn 120 ms in the past and blended between updates. Computer drivers fill the grid up to four cars.
@@ -62,7 +70,7 @@ Rooms live in memory: run a single server instance, and a restart ends current r
 | 6 | Subsurface scattering | Sunlight through leaves | `props.ts` |
 | 7 | Planar reflections | Puddles, wet roads, park lakes | `engine.ts` (`reflect`) |
 | 8 | Water caustics | Park lakes and pools | `streets.ts` |
-| 9 | Fresnel rim lighting | Edges of the cars | `../gfx/car.ts` |
+| 9 | Fresnel rim lighting | Edges of the cars | `cars.ts` |
 | 10 | Volumetric fog | Haze between towers, glow round street lamps | `engine.ts` (`fogMat`) |
 | 11 | Emissive bloom | Lit windows, shop signs, tail lights | `engine.ts` (`bloom`) |
 | 12 | ACES filmic tone mapping | The whole picture | `engine.ts` (`outMat`) |
@@ -79,3 +87,4 @@ It needs a host that keeps a Node process running with WebSockets (Render, Railw
 
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/).
 - Ground and wall photos from [Poly Haven](https://polyhaven.com) and the glass front from [ambientCG](https://ambientcg.com), both CC0.
+- Car bodies adapted from the Khronos [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) model, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Reshaped into ten cars, with logos and number plate removed.

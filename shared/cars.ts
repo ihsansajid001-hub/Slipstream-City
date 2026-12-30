@@ -33,9 +33,9 @@ export function traction(c: Tuning, grip: number) {
 export const drag = (c: CarSpec, v: number) => 0.5 * AIR * c.dragArea * v * v + ROLLING * c.mass * G;
 export const engine = (c: CarSpec, v: number, grip: number) => Math.min(c.power / Math.max(v, 1), traction(c, grip));
 
-function solve(t: Tuning): CarSpec {
+export function solve(t: Tuning): CarSpec {
   const top = t.top / 3.6;
-  let lo = 20_000, hi = 900_000, c: CarSpec = { ...t, power: lo, dragArea: 0 };
+  let lo = 20_000, hi = 1_600_000, c: CarSpec = { ...t, power: lo, dragArea: 0 };
   for (let i = 0; i < 40; i++) {
     const power = (lo + hi) / 2;
     c = { ...t, power, dragArea: Math.max(0.05, ((power / top - ROLLING * t.mass * G) * 2) / (AIR * top * top)) };

@@ -1,5 +1,6 @@
 import { deltaS, gridSlot, nearest, PADS, WALL, type Near } from "../shared/track.ts";
 import { BOOST, BOOST_SPEED, BRAKE, DRIFT } from "../shared/protocol.ts";
+import { CITY_SPEED } from "../shared/garage.ts";
 import { CARS, drag, engine, G, type CarSpec } from "../shared/cars.ts";
 
 export interface Controls { steer: number; gas: number; brake: number; drift: boolean; boost: boolean }
@@ -38,6 +39,8 @@ export class CarPhysics {
   wet = 0; // 0 dry, 1 raining: less grip, so the car slides wider
   padHit = false; // consumed by sound
   bump = 0; // strength of the last hit, consumed by sound and camera
+  crash = { speed: 0, x: 0, z: 0 }; // the hardest hit since it was last read, and where on the car
+  harm = 0; pull = 0; // damage from 0 to 1, and which way bent steering drags the car
   near: Near = nearest(0, -30);
 
   place(slot: number) {
@@ -56,7 +59,7 @@ export class CarPhysics {
 
   step(dt: number, c: Controls, others: { x: number; z: number }[]) {
     const spec = this.spec, grip = spec.grip * (1 + (spec.wet - 1) * this.wet) * this.hold;
-    this.steer += clamp(c.steer - this.steer, -dt / 0.15, dt / 0.15);
+    this.steer += clamp(clamp(c.steer + this.pull * Math.min(1, Math.abs(this.vf) / 20), -1, 1) - this.steer, -dt / 0.15, dt / 0.15);
     const lean = Math.atan2(-this.vl, Math.max(Math.abs(this.vf), 3)); // how far the nose points inside the path
     const drifting = c.drift && this.vf > 14 && (this.side !== 0 || Math.abs(this.steer) > 0.15 || Math.abs(lean) > 0.1);
     if (!drifting) this.side = 0;
@@ -81,8 +84,8 @@ export class CarPhysics {
     let drive = 0, brake = 0;
     if (c.brake && this.vf > 0.3) brake = c.brake * 0.8 * grip * spec.mass * G;
     else if (c.brake) drive = this.vf > -12 ? -0.5 * spec.mass * G * c.brake : 0;
-    else drive = c.gas * engine(spec, v, grip);
-    const cap = Math.min(BOOST_SPEED, (spec.top / 3.6) * 1.17);
+    else drive = c.gas * engine(spec, v, grip) * (1 - 0.4 * this.harm);
+    const cap = Math.min(this.world ? CITY_SPEED : BOOST_SPEED, (spec.top / 3.6) * 1.17);
     if (boosting) drive += spec.mass * 13 * Math.max(0, 1 - (speed / cap) ** 4);
     const resist = (drag(spec, speed) * (1 - 0.45 * this.draft) + (1 - c.gas) * 2.2 * spec.mass) * Math.min(1, v / 1.5) * Math.sign(this.vf);
 
@@ -135,7 +138,7 @@ export class CarPhysics {
         const nx = dx / d, nz = dz / d, into = Math.min(0, vx * nx + vz * nz);
         this.x += nx * (2.5 - d) * 0.5; this.z += nz * (2.5 - d) * 0.5;
         vx -= nx * into * 0.35; vz -= nz * into * 0.35;
-        this.bump = Math.max(this.bump, -into * 0.03);
+        this.bump = Math.max(this.bump, -into * 0.03); this.felt(-into * 0.5, -nx, -nz);
       }
     }
 
@@ -148,6 +151,13 @@ export class CarPhysics {
     const gx = Math.sin(this.h), gz = Math.cos(this.h);
     this.vf = vx * gx + vz * gz; this.vl = -vx * gz + vz * gx;
     this.flags = (drifting ? DRIFT : 0) | (boosting ? BOOST : 0) | (c.brake > 0 ? BRAKE : 0);
+  }
+
+  /** Remembers a hit for the damage: how hard, and the direction from the middle of the car. */
+  private felt(speed: number, dx: number, dz: number) {
+    if (speed <= this.crash.speed) return;
+    const hx = Math.sin(this.h), hz = Math.cos(this.h), k = 2 / (Math.hypot(dx, dz) || 1);
+    this.crash = { speed, x: clamp((dx * hz - dz * hx) * k, -1, 1), z: (dx * hx + dz * hz) * k };
   }
 
   /** Walls and other solid things in the open world, felt at the nose, middle and tail. */
@@ -165,6 +175,7 @@ export class CarPhysics {
       const lever = along * (nx * -hz + nz * hx);
       this.spin = Math.max(-4, Math.min(4, this.spin * Math.exp(-into * 0.1) + lever * Math.min(into, 9) * 0.16));
       this.bump = Math.max(this.bump, into * 0.05); if (into > 3) this.charge = 0;
+      this.felt(into, -nx * 0.95 + hx * along, -nz * 0.95 + hz * along);
     }
     return [vx, vz];
   }

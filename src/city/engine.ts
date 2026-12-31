@@ -16,7 +16,7 @@ import { buildGround } from "./streets.ts";
 const LEVELS = {
   high: { ratio: 1.2, msaa: 0, mirror: 0.55, shadow: 2048, steps: 9, ao: 8, reach: 330 },
   medium: { ratio: 1, msaa: 0, mirror: 0.4, shadow: 2048, steps: 8, ao: 7, reach: 260 },
-  low: { ratio: 0.72, msaa: 0, mirror: 0.3, shadow: 1024, steps: 6, ao: 5, reach: 160 },
+  low: { ratio: 0.9, msaa: 0, mirror: 0.3, shadow: 1024, steps: 6, ao: 5, reach: 160 },
 };
 const VERT = "varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }";
 const DEPTH = /* glsl */ `varying vec2 vUv; uniform sampler2D tDepth; uniform mat4 uInvProj;

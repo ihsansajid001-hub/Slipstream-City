@@ -61,13 +61,17 @@
     <div class="row"><label for="quality">Graphics</label><select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
     <div class="row"><label for="weather">Weather when alone</label><select id="weather"><option value="0">Live Malaysian weather</option></select></div>
     <div class="row"><label for="mute">Sound</label><button id="mute" type="button"></button></div>
-    <h3>Controls</h3>
+    <h3>Your progress on another device</h3>
+    <div class="row wide"><label for="code">Copy your code here, then paste it into Settings on the other device</label><button id="code-copy" type="button">Copy code</button></div>
+    <div class="row wide"><input id="code" type="text" autocomplete="off" spellcheck="false" placeholder="Paste a code" aria-describedby="code-note" /><button id="code-load" type="button">Load code</button></div>
+    <p id="code-note" role="status"></p>
+    <div id="controls"><h3>Controls</h3>
     <dl class="keys">
       <div><dt>W A S D or arrows</dt><dd>Drive</dd></div><div><dt>Space</dt><dd>Drift</dd></div><div><dt>Shift</dt><dd>Nitro</dd></div>
       <div><dt>E</dt><dd>Start a race, duel or getaway</dd></div><div><dt>C</dt><dd>Change camera</dd></div><div><dt>Q</dt><dd>Look behind</dd></div><div><dt>H</dt><dd>Horn</dd></div>
       <div><dt>T</dt><dd>Move the clock on three hours</dd></div><div><dt>R</dt><dd>Back to the start</dd></div><div><dt>Esc</dt><dd>Pause</dd></div>
     </dl>
-    <p class="hint">Controller: right trigger drives, left trigger brakes, A is nitro, B drifts, Y starts a race, X changes camera, LB looks behind.</p>
+    <p class="hint">Controller: right trigger drives, left trigger brakes, A is nitro, B drifts, Y starts a race, X changes camera, LB looks behind.</p></div>
     <footer><button class="back" type="button">Back</button></footer>
   </section>
 

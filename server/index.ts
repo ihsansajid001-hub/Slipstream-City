@@ -24,11 +24,13 @@ let handler: Handler = (req, res) => {
   try { path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname); }
   catch { res.writeHead(400).end(); return; }
   if (path === "/health") { res.end("ok"); return; }
-  const file = resolve(join(DIST, path === "/" ? "index.html" : path));
-  if (!file.startsWith(DIST + sep) || !statSync(file, { throwIfNoEntry: false })?.isFile()) { res.writeHead(404).end("Not found"); return; }
+  const file = resolve(join(DIST, path === "/" ? "index.html" : path)), stat = file.startsWith(DIST + sep) ? statSync(file, { throwIfNoEntry: false }) : undefined;
+  if (!stat?.isFile()) { res.writeHead(404).end("Not found"); return; }
+  // a browser that already has this very file is told so instead of being sent it again
+  const tag = `W/"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`; if (req.headers["if-none-match"] === tag) { res.writeHead(304, { ETag: tag, Vary: "Accept-Encoding" }).end(); return; }
   const squeeze = SQUEEZE.has(extname(file)) && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
   res.writeHead(200, {
-    ...(squeeze ? { "Content-Encoding": "gzip" } : {}), Vary: "Accept-Encoding",
+    ...(squeeze ? { "Content-Encoding": "gzip" } : {}), Vary: "Accept-Encoding", ETag: tag,
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
     "Cache-Control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",

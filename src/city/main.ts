@@ -88,6 +88,7 @@ function guide(t: number) {
 }
 function drawWanted() {
   const next = nextRival(); $("list").replaceChildren(...WANTED.map((_, n) => { const k = 9 - n, w = WANTED[k], beaten = career.wins.has(20 + k), on = accepts(k), li = make("li"), b = make("button", beaten ? "beaten" : k === next ? "next" : "") as HTMLButtonElement, box = make("span"); b.type = "button"; b.disabled = !on && !beaten; box.append(make("b", "", w.name), make("small", "", `${GARAGE[w.car].name}. ${w.about}`)); b.append(make("i", "", String(10 - k)), box, make("em", "", beaten ? "Beaten" : on ? "Find them" : k === next ? `Win ${Math.min(8, k + 1)} race${k ? "s" : ""}` : "Locked")); b.addEventListener("click", () => { goal = duels.find((d) => d.tier === k) ?? null; wayAt = 0; sound.tick(); if (inCity()) show("race"); else join(false); }); li.append(b); return li; }));
+  $("wanted").scrollTop = 0; if (innerHeight < 700) requestAnimationFrame(() => $("list").querySelector(".next")?.scrollIntoView({ block: "center" }));
   const m = career.best, clock1 = `${Math.floor(m.chase / 60)} min ${m.chase % 60} s`; $("best").replaceChildren(...[["Your place", next < 0 ? "Number 1" : next ? `Number ${11 - next}` : "Not on the list yet"], ["Fastest speed trap", m.trap ? `${m.trap} km/h` : "None yet"], ["Longest escape", m.chase ? clock1 : "None yet"], ["Best pay from a chase", m.bounty ? `RM ${m.bounty}` : "None yet"]].map(([a, b]) => { const d = make("div"); d.append(make("dt", "", a), make("dd", "", b)); return d; }));
 }
 $("enter").addEventListener("click", () => { sound.start(); sound.tick(); show("home"); }); $("garage-open").addEventListener("click", () => { step = 0; show("garage"); }); $("coast").addEventListener("click", () => { location.href = "/race.html"; });
@@ -98,6 +99,14 @@ function join(create: boolean) { localStorage.setItem("name", nameInput.value.tr
 function toMenu(message = "") { life.reset(); sound.siren(0); sound.blades(0); $("go").hidden = true; net.leave(); history.replaceState(null, "", location.pathname); me = undefined; placed = inRoom = false; room = undefined; document.body.classList.remove("film"); document.body.dataset.chase = ""; invited(); busy(false); text($("notice"), message); for (const m of models.values()) m.dispose(); models.clear(); clearTags(); show("home"); }
 $("play").addEventListener("click", () => join(false)); $("create").addEventListener("click", () => join(true)); $("leave").addEventListener("click", () => toMenu());
 $("copy").addEventListener("click", async () => { const link = `${location.origin}/?room=${net.room?.code}`, small = $("copy").querySelector("small")!; try { await navigator.clipboard.writeText(link); text(small, "Link copied. Send it to a friend"); } catch { prompt("Copy this invite link", link); } setTimeout(() => text(small, "Copy the link to this city"), 2600); });
+// progress travels between devices as a line of text; loading one replaces what is here, so it asks first
+$("code-copy").addEventListener("click", async () => { const code = career.code({ car: kind, color }); try { await navigator.clipboard.writeText(code); text($("code-note"), "Code copied. It holds your level, cash, cars and records."); } catch { $<HTMLInputElement>("code").value = code; $<HTMLInputElement>("code").select(); text($("code-note"), "Copy the code from the box."); } });
+$("code-load").addEventListener("click", () => {
+  const box = $<HTMLInputElement>("code"), b = $("code-load"); if (!box.value.trim()) { text($("code-note"), "Paste a code into the box first."); return; } if (inCity()) { text($("code-note"), "Leave the city first, then load the code."); return; }
+  if (b.textContent !== "Replace") { text(b, "Replace"); text($("code-note"), `This replaces the progress on this device: level ${career.level}, RM ${Math.round(career.cash)}. Press Replace to go on.`); setTimeout(() => text(b, "Load code"), 8000); return; }
+  text(b, "Load code"); const look = career.load(box.value); if (!look) { text($("code-note"), "That code is not complete. Copy all of it and try again."); return; }
+  kind = look1 = look.car; color = look.color; localStorage.setItem("cityCar", String(kind)); localStorage.setItem("color", String(color)); stageId = -1; drawGarage(); box.value = ""; text($("code-note"), `Loaded. You are at level ${career.level} with RM ${Math.round(career.cash)}.`);
+});
 const muteLabel = () => text($("mute"), { all: "Music and effects", effects: "Effects only", off: "Off" }[sound.mode]);
 $("mute").addEventListener("click", () => { sound.setMode(sound.mode === "all" ? "effects" : sound.mode === "effects" ? "off" : "all"); muteLabel(); }); muteLabel();
 let note = "", noteUntil = 0; const call = (s: string, ms = 1600) => { note = s; noteUntil = performance.now() + ms; };
@@ -264,5 +273,5 @@ function frame(t: number) {
   debris.update(dt * (slowmo > 0 ? 0.28 : 1)); rain.update(w.rain, cam, focus.y, engine.height, dt); sound.setRain(w.rain); engine.heat = calm.matches ? 0 : w.heat * Math.max(0, U.uSunDir.value.y - 0.3) * 1.5 * (1 - U.uNight.value); smoke.update(dt * (slowmo > 0 ? 0.28 : 1), engine.height); cam.getWorldDirection(camLook).setY(0).normalize(); crowd.update(cam.position.x, cam.position.z, driving ? 300 : 150, driving ? life.moving : []); engine.dressing.update(cam.position.x, cam.position.z, dt); engine.fliers.update(cam.position.x, cam.position.z, now / 1000, dt, hour, w.rain, { x: car.x, z: car.z, v: car.vf }); engine.shiny = driving ? models.get(net.id) ?? null : stage; engine.render(t / 1000, focus);
 }
 applyQuality();
-if (import.meta.env.DEV) Object.assign(window, { game: { life, races, career, engine, car, net, models, solo, repairs, U, pace: () => pace } });
+if (import.meta.env.DEV) Object.assign(window, { game: { sound, life, races, career, engine, car, net, models, solo, repairs, U, pace: () => pace } });
 requestAnimationFrame((t) => { last = t; frame(t); if (screenName === "loading") show(room ? "home" : "title"); });

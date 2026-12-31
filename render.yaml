@@ -1,0 +1,8 @@
+# Puts the game online at render.com for free: New > Blueprint > pick this repository.
+services:
+  - type: web
+    name: slipstream-city
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health

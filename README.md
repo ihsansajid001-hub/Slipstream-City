@@ -63,7 +63,7 @@ The files in `public/cars` and the building fronts are made by `scripts/build-ca
 
 ### Races, police and levels
 
-Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted: you pay a fine and the car loses a tenth of its horsepower, up to 30%, until you drive through a repair shop. Every chase is worth money, paid only if you get away: beat speed traps and road blocks and wreck police cars to raise it. Speed traps, road blocks and spikes are only on the streets during a chase. Road blocks start at heat two, a helicopter joins at heat three until it runs low on fuel, and spikes come at heat four. To lose them, leave the blue circle on the map or stop somewhere out of sight. Nitro opens at driver level 3. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser.
+Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted: you pay a fine and the car loses a tenth of its horsepower, up to 30%, until you drive through a repair shop. Every chase is worth money, paid only if you get away: beat speed traps and road blocks and wreck police cars to raise it. Speed traps, road blocks and spikes are only on the streets during a chase. Road blocks start at heat two, a helicopter joins at heat three until it runs low on fuel, and spikes come at heat four. To lose them, leave the blue circle on the map or stop somewhere out of sight. Nitro opens at driver level 3. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser; Settings gives you a code that carries it to another device.
 
 Red rings are duels with the ten most wanted drivers, one at a time from number ten to number one. A rival accepts once you have won enough races. Violet rings are getaways: the police are already after you and you have to lose them before time runs out. The Most wanted screen shows your place and your records, and leads you to the next rival on the map.
 
@@ -100,7 +100,17 @@ All 12 stay on at every graphics level; lower levels use less resolution and few
 
 `npm test` drives the car model round the track, runs a full two-player race against a real server, checks the ten cars, drives all nine city races, then checks that the streets of Kuala Lumpur are open and that two people can meet, race and see each other's police in the city.
 
-It needs a host that keeps a Node process running with WebSockets (Render, Railway, Fly.io or any server); serverless hosts such as Vercel will not work. Use the `Dockerfile`, or `npm run build` then `npm start`. The server listens on `PORT`.
+### Put it online for free
+
+[Render](https://render.com) runs it from this repository at no cost, using `render.yaml`:
+
+1. Sign up at render.com with your GitHub account.
+2. Choose New, then Blueprint, and pick this repository.
+3. Press Apply. The first build takes a few minutes, then the page shows the game's address to share.
+
+Every push to `main` updates the game. On the free plan the server sleeps after 15 minutes with nobody playing, and the next visitor waits about a minute while it wakes. The plan includes 750 hours a month, enough for one server that never stops, and a monthly amount of data; browsers keep the game's files, so only a first visit downloads them all.
+
+Any other host works if it keeps a Node process running with WebSockets (Railway, Fly.io or your own server); serverless hosts such as Vercel will not. Use the `Dockerfile`, or `npm run build` then `npm start`. The server listens on `PORT` and answers `/health`.
 
 ## Credits
 

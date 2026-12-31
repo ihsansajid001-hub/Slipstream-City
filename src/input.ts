@@ -3,7 +3,7 @@ import type { Controls } from "./car-physics.ts";
 const KEYS: Record<string, string> = {
   ArrowUp: "gas", KeyW: "gas", ArrowDown: "brake", KeyS: "brake", ArrowLeft: "left", KeyA: "left",
   ArrowRight: "right", KeyD: "right", Space: "drift", ShiftLeft: "boost", ShiftRight: "boost",
-  KeyQ: "behind",
+  KeyQ: "behind", KeyH: "horn",
 };
 const held = new Set<string>(), touched = new Map<number, string>();
 export const touch = matchMedia("(pointer: coarse)").matches;
@@ -11,6 +11,7 @@ export const touch = matchMedia("(pointer: coarse)").matches;
 // during a race the keys always drive, even if a menu or button was used last
 const typing = (e: Event) => document.body.dataset.screen !== "race" && (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLButtonElement);
 export const lookingBehind = () => held.has("behind");
+export const honking = () => held.has("horn");
 addEventListener("keydown", (e) => {
   const k = KEYS[e.code];
   if (!k || typing(e)) return;

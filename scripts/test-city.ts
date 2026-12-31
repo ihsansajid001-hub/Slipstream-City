@@ -4,7 +4,7 @@ import { spawn as run } from "node:child_process";
 import { WebSocket } from "ws";
 import { GARAGE } from "../shared/garage.ts";
 import { buildings, ground, HALF_X, HALF_Z, parked, pointOn, props, repairs, repairAt, roadAt, roads, spawn, touch, traffic, trafficAt } from "../shared/city.ts";
-import { hourAt, weatherAt } from "../shared/clock.ts";
+import { hourAt, monthAt, weatherAt } from "../shared/clock.ts";
 import type { RoomInfo, ServerMsg } from "../shared/protocol.ts";
 import { CarPhysics } from "../src/car-physics.ts";
 
@@ -27,6 +27,9 @@ assert.equal(repairs.length, 7); for (const p of repairs) { assert.ok(repairAt(p
 console.log(`map checks ${Math.round(performance.now() - t0)} ms`);
 assert.ok(hourAt(0) === 9 && Math.abs(hourAt(60_000) - 10) < 1e-9, "one real minute is one hour");
 for (let t = 0; t < 1e7; t += 1000) { const a = weatherAt(t), b = weatherAt(t + 1000); assert.ok(Math.abs(a.rain - b.rain) < 0.05 && Math.abs(a.wet - b.wet) < 0.05, "weather changes gradually"); }
+{ // storms belong to the late afternoon, mist to the morning, haze to the middle of the year, and every kind turns up
+  const seen = new Map<string, number>(); let pm = 0, am = 0; for (let t = 90_000; t < 12 * 40 * 24 * 60_000; t += 120_000) { const w = weatherAt(t), h = hourAt(t), m = monthAt(t); seen.set(w.name, (seen.get(w.name) ?? 0) + 1); if (w.name === "Thunderstorm") { if (h >= 13 && h < 23) pm++; else am++; } if (w.name === "Morning mist") assert.ok(h >= 5 && h < 9.1, "mist in the morning"); if (w.name === "Haze") assert.ok(m >= 5 && m <= 9, "haze from June to October"); }
+  assert.ok(seen.size === 8 && pm > am * 10, "Malaysian weather"); console.log("weather", Object.fromEntries(seen)); }
 
 // twenty minutes of wild driving: never inside a wall, never stuck for good, never a broken number
 let stuck = 0, far = 0;

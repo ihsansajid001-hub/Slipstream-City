@@ -16,6 +16,14 @@ export const GARAGE: CityCarSpec[] = [
   { hp: 790, ...solve({ ...base, id: "naga", name: "Naga", note: "Mid-engined supercar. Fast everywhere, forgiving nowhere.", drive: "all", mass: 1420, front: 0.43, wheelbase: 2.72, t100: 2.8, top: 296, grip: 3.05, wet: 0.86, agility: 1.06 }) },
   { hp: 1050, ...solve({ ...base, id: "garuda", name: "Garuda", note: "The fastest car in the city.", drive: "all", mass: 1380, front: 0.44, wheelbase: 2.8, t100: 2.4, top: 320, grip: 3.2, wet: 0.88, agility: 1.1 }) },
 ];
+/** Sixteen paints, each in three finishes. A car's colour travels as paint + 16 x finish. The first eight match the race track's. */
+export const PAINTS: [name: string, hex: number][] = [["Lagoon", 0x0b5a5e], ["Rambutan", 0x8c1648], ["Turmeric", 0xc07a08], ["Orchid", 0x3a2170], ["Rainforest", 0x0f4a2a], ["Sambal", 0xb8380c], ["Pearl white", 0xd9dbdc], ["Royal blue", 0x123f8a], ["Jet black", 0x08090a], ["Gunmetal", 0x2b3035], ["Silver", 0x9ea4a8], ["Signal red", 0xa30a0c], ["Sky", 0x3a86b4], ["Lime", 0x6f9c12], ["Copper", 0x7a3a18], ["Midnight", 0x070d2a]];
+export const FINISHES = ["Gloss", "Metallic", "Matte"];
+export const paintHex = (c: number) => `#${PAINTS[c % 16][1].toString(16).padStart(6, "0")}`;
+/** A brighter version for names and map marks. */
+export const paintMark = (c: number) => { const h = PAINTS[c % 16][1], v = [h >> 16, (h >> 8) & 255, h & 255], top = Math.max(...v, 40), k = 235 / top; return `rgb(${v.map((n) => Math.round(Math.min(255, 28 + n * k * 0.88))).join(" ")})`; };
+/** Driver level that opens nitro. */
+export const NITRO_LEVEL = 3;
 /** Upgrade stages, 0 to 3 each. */
 export type Tune = [engine: number, tyres: number, boost: number];
 /** A car with its upgrades fitted. */

@@ -47,6 +47,8 @@ export type ClientMsg =
   | { t: "race"; id: number; gates: number } | { t: "enter" } | { t: "quit" } | { t: "gate"; g: number }
   /** free roam: the police cars after this driver, each [number, x, z, heading, speed, siren] */
   | { t: "cops"; u: number[][] }
+  /** free roam: what the everyday cars near this driver are doing */
+  | { t: "cars"; c: number[][] }
   | { t: "ping"; c: number };
 
 export type ServerMsg =
@@ -54,5 +56,6 @@ export type ServerMsg =
   | { t: "room"; room: RoomInfo }
   | { t: "w"; n: number; c: CarState[] }
   | { t: "fix"; x: number; z: number; h: number }
+  | { t: "cars"; id: number; c: number[][] }
   | { t: "pong"; c: number; n: number }
   | { t: "error"; msg: string };

@@ -95,5 +95,15 @@ export class Sound {
   }
   beep(go: boolean) { this.blip(go ? 880 : 440, go ? 0.6 : 0.2, "triangle", 0.4); }
   whoosh() { this.blip(260, 0.4, "sawtooth", 0.14, 3.2); }
+  /** A burst of filtered noise: tearing metal, breaking glass, thunder. */
+  private burst(len: number, type: BiquadFilterType, from: number, to: number, vol: number, q = 0.7, wait = 0) {
+    if (!this.ctx) return; const t = this.ctx.currentTime + wait, n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain(); n.buffer = this.noise; n.loop = true; f.type = type; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + len);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0008, t + len); n.connect(f).connect(g).connect(this.master); n.start(t, Math.random()); n.stop(t + len);
+  }
+  /** A collision, from a tap (0) to a wreck (1). */
+  crash(k: number) { this.burst(0.16 + k * 0.3, "lowpass", 900 + k * 1200, 90, 0.35 + k * 0.6); this.burst(0.1 + k * 0.5, "bandpass", 2400, 700, 0.1 + k * 0.35, 3, 0.01); if (k > 0.35) { this.burst(0.7, "highpass", 5200, 8200, k * 0.3, 0.7, 0.04); this.burst(0.35, "bandpass", 420, 160, k * 0.6, 5, 0.03); } }
+  horn(vol: number, high = false) { for (const f of high ? [440, 554] : [370, 466]) if (this.ctx) { const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain(), l = this.ctx.createBiquadFilter(), len = 0.35 + Math.random() * 0.4; o.type = "sawtooth"; o.frequency.value = f; l.type = "lowpass"; l.frequency.value = 1500; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol * 0.14, t + 0.02); g.gain.setValueAtTime(vol * 0.14, t + len); g.gain.linearRampToValueAtTime(0.0001, t + len + 0.05); o.connect(l).connect(g).connect(this.master); o.start(t); o.stop(t + len + 0.06); } }
+  thunder(far: number) { this.burst(3.5, "lowpass", 420, 50, 0.7 - far * 0.4, 0.6, 0.3 + far * 2.5); }
+  tick() { this.blip(620, 0.05, "triangle", 0.12); }
   hit(k: number) { this.blip(120, 0.18, "square", Math.min(0.5, k), 0.4); }
 }

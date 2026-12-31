@@ -3,7 +3,8 @@ import { G } from "../../shared/cars.ts";
 import { ground, touch } from "../../shared/city.ts";
 import type { CityCarSpec } from "../../shared/garage.ts";
 import type { Way } from "../../shared/nav.ts";
-import { CarPhysics, type Body } from "../car-physics.ts";
+import type { Body } from "../bodies.ts";
+import { CarPhysics } from "../car-physics.ts";
 
 export interface Line { x: number[]; z: number[]; w: number[]; s: number[]; v: number[]; length: number }
 const STEP = 5, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));

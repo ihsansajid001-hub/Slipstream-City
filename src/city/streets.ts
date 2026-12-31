@@ -18,6 +18,7 @@ export class Builder {
   }
 }
 const UP = [0, 1, 0];
+const ONCE = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp };
 
 /** A road cut into short pieces, with how far each point is from the nearest junction. */
 interface Station { x: number; z: number; y: number; s: number; nx: number; nz: number; j: number }
@@ -96,11 +97,11 @@ function ground(): THREE.Group {
   const g = new THREE.Group(), tex = { tAsC: { value: loadTexture("asphalt_c", true) }, tAsN: { value: loadTexture("asphalt_n") }, tAsR: { value: loadTexture("asphalt_r") }, tPaC: { value: loadTexture("pave_c", true) }, tPaN: { value: loadTexture("pave_n") }, tGrC: { value: loadTexture("grass_c", true) }, tGrN: { value: loadTexture("grass_n") } };
   const add = (geo: THREE.BufferGeometry, m: THREE.MeshStandardMaterial, order: number) => { const o = new THREE.Mesh(geo, m); o.receiveShadow = true; o.renderOrder = order; g.add(o); return o; };
   const base = new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2);
-  add(base, lit(new THREE.MeshStandardMaterial({ roughness: 0.95 }), {
+  add(base, lit(new THREE.MeshStandardMaterial({ roughness: 0.95, ...ONCE }), {
     key: "base", uniforms: tex, vars: VARS.replace("varying vec4 vA,vB;", ""), color: `vec2 P=vWPos.xz,bumpN; float gr=smoothstep(.5,.6,fbm(P*.021)+.12*vnoise(P*.6)-.06);
       vec3 pav=texture2D(tPaC,P*.23).rgb*vec3(.8,.77,.72)*(.55+.6*fbm(P*.12)); vec3 grs=texture2D(tGrC,P*.4).rgb*vec3(.5,.62,.4); diffuseColor.rgb=mix(pav,grs,gr);
       bumpN=mix(texture2D(tPaN,P*.23).xy,texture2D(tGrN,P*.4).xy,gr)*2.-1.;`, rough: "roughnessFactor=mix(.95,.6,smoothstep(.5,1.,uWet));", normal: flatNormal,
-  }), -5);
+  }), 8);
 
   const land = new Builder(), water = new Builder();
   for (const a of areas) {
@@ -108,20 +109,29 @@ function ground(): THREE.Group {
     for (const [x, z] of a.p) b.vert([x, 0, z], UP, [0, 0, 0, a.kind === "forest" ? 1 : 0], [0, 0, 0, 0]);
     for (const t of THREE.ShapeUtils.triangulateShape(a.p.map(([x, z]) => new THREE.Vector2(x, z)), [])) b.i.push(at + t[0], at + t[2], at + t[1]);
   }
-  const under = (n: number) => ({ depthWrite: false, polygonOffset: true, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4, side: THREE.DoubleSide });
+  const under = (n: number) => ({ ...ONCE, polygonOffset: true, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4, side: THREE.DoubleSide });
   add(land.geometry(), lit(new THREE.MeshStandardMaterial({ roughness: 0.92, ...under(1) }), {
     key: "land", uniforms: tex, vars: VARS, ...VERT, color: `vec2 P=vWPos.xz,bumpN=texture2D(tGrN,P*.45).xy*2.-1.; diffuseColor.rgb=mix(texture2D(tGrC,P*.45).rgb,texture2D(tGrC,P*.11).rgb,.4)*mix(vec3(.48,.62,.36),vec3(.36,.46,.28),vA.w)*(.6+.7*fbm(P*.06));`, normal: flatNormal,
-  }), -4);
+  }), 7);
   add(water.geometry(), lit(new THREE.MeshStandardMaterial({ roughness: 0.04, ...under(2) }), {
     key: "water", uniforms: tex, vars: VARS + MIRROR, ...VERT, color: `vec2 P=vWPos.xz; float t=uTime; vec2 bumpN=(vec2(vnoise(P*.9+t*.5),vnoise(P*.9+17.-t*.4))+vec2(vnoise(P*2.7-t*.8),vnoise(P*2.7+5.+t*.9))*.5-.75)*.14;
       // a shallow tiled pool: (8) light focused by the ripples dances over the floor
       vec2 F=P+bumpN*2.-normalize(cameraPosition-vWPos).xz*.8; vec2 tl=abs(fract(F*1.6)-.5); vec3 floorC=mix(vec3(.10,.30,.33),vec3(.05,.16,.18),step(.46,max(tl.x,tl.y)))*(.7+.5*vnoise(floor(F*1.6)));
       float cs=caustic(F*.19,t*.55); diffuseColor.rgb=floorC*.75;`, normal: flatNormal,
     light: `float wetness=1.; outgoingLight+=vec3(.5,1.,.95)*cs*(.10*uSunCol*farShadow(vWPos)+.35*lampLight(vWPos,vec3(0.,1.,0.))+vec3(.02,.12,.13)*uNight);${wetLight}`,
-  }), -3.5);
+  }), 6);
 
   // streets are painted over one another, smallest first, so junctions never flicker
   const flat = new Builder(), deck = new Builder(), side = new Builder();
+  /** Cuts a big mesh into squares of the city, so only the ones in view are drawn. */
+  const squares = (b: Builder, order: (kind: number, cls: number) => number, make: (g: THREE.BufferGeometry, order: number) => THREE.Mesh) => {
+    const cells = new Map<string, { b: Builder; seen: Map<number, number>; order: number }>(), S = 480;
+    for (let k = 0; k < b.i.length; k += 3) {
+      const v = b.i[k], o = order(b.a[v * 4 + 3], b.b[v * 4 + 1]), key = `${Math.floor(b.p[v * 3] / S)},${Math.floor(b.p[v * 3 + 2] / S)},${o}`; let c = cells.get(key); if (!c) cells.set(key, (c = { b: new Builder(), seen: new Map(), order: o }));
+      for (let j = 0; j < 3; j++) { const w = b.i[k + j]; let n = c.seen.get(w); if (n === undefined) { n = c.b.vert(b.p.slice(w * 3, w * 3 + 3), b.n.slice(w * 3, w * 3 + 3), b.a.slice(w * 4, w * 4 + 4), b.b.slice(w * 4, w * 4 + 4)); c.seen.set(w, n); } c.b.i.push(n); }
+    }
+    return [...cells.values()].map((c) => make(c.b.geometry(), c.order));
+  };
   const all = roads.map((r) => ({ r, st: stations(r), high: Math.max(...r.y) > 0.05 })).sort((a, b) => b.r.c - a.r.c);
   const ribbon = (b: Builder, r: Road, st: Station[], half: number, kind: number, lift = 0) => {
     const info = (o: Station) => [r.oneway ? 1 : 0, r.c, o.j, r.id % 97]; let last = -1;
@@ -138,7 +148,8 @@ function ground(): THREE.Group {
   for (const { r, st, high } of all) if (!high) ribbon(flat, r, st, r.w / 2 + (r.c === 5 ? 0.5 : r.c === 4 ? 1.8 : 3), 0);
   for (const { r, st, high } of all) if (!high) ribbon(flat, r, st, r.w / 2, 1);
   const road = (extra: object, key: string) => lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...extra }), { key, uniforms: tex, vars: VARS + MIRROR, ...VERT, color: ROAD_COLOR, rough: "roughnessFactor=rgh;", normal: flatNormal, light: wetLight });
-  add(flat.geometry(), road(under(3), "street"), -3);
+  const turned: number[] = []; for (let k = flat.i.length - 3; k >= 0; k -= 3) turned.push(flat.i[k], flat.i[k + 1], flat.i[k + 2]); flat.i = turned;
+  const street = road(under(3), "street"); squares(flat, (kind, cls) => (kind ? 5 + cls * 0.05 : 5.5), (geo, o) => add(geo, street, o)); // widest streets first, pavements last
 
   // flyovers: a deck, walls along both edges and pillars underneath
   const wall = (a: Station, b: Station, r: Road, e: number, lo: (o: Station) => number, hi: (o: Station) => number, off: number) => {
@@ -169,13 +180,13 @@ function ground(): THREE.Group {
       }
     }
   }
-  const top = add(deck.geometry(), road({}, "deck"), 0);
+  const deckM = road({}, "deck"), top = squares(deck, () => 0, (geo, o) => add(geo, deckM, o));
   const wallC = { value: loadTexture("wall_c", true) }, wallN = { value: loadTexture("wall_n") };
-  const con = add(side.geometry(), lit(new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), {
+  const conM = lit(new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), {
     key: "concrete", uniforms: { tWaC: wallC, tWaN: wallN }, vars: "varying vec4 vA,vB; uniform sampler2D tWaC,tWaN;", ...VERT,
     color: "vec2 uv=vA.xy*.3; diffuseColor.rgb=texture2D(tWaC,uv).rgb*(.55+.4*fbm(vec2(vA.x*.8,vA.y*.12)));",
-  }), 0);
-  g.userData = { top, con };
+  }), con = squares(side, () => 0, (geo, o) => add(geo, conM, o));
+  g.userData = { solid: new Set([...top, ...con]), con: new Set(con) };
   return g;
 }
 export const buildGround = ground;

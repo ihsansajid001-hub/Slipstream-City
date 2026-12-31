@@ -1,5 +1,6 @@
 // The detailed cars: paint, glass and lamps, dents that build up where the car is hit, and the everyday cars for traffic.
 // Models by several makers, listed in README.md, all CC BY 4.0. Packed by scripts/build-cars.ts.
+import { PAINTS } from "../../shared/garage.ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BOOST, BRAKE } from "../../shared/protocol.ts";
@@ -24,8 +25,8 @@ const shapes = new Map<string, Promise<Shape>>();
 /** Fetches one car's shape, once. */
 export function carShape(id: string) { let s = shapes.get(id); if (!s) { s = unpack<Packed & Omit<Shape, "parts">>(id).then((h) => ({ ...h, wheels: h.wheels.sort((a, b) => b[2] - a[2] || a[0] - b[0]) })); shapes.set(id, s); s.catch(() => shapes.delete(id)); } return s; } // front wheels first
 
-/** Real car paints for the eight colours on the menu, deeper than the menu's own dots. */
-const PAINTS = [0x0b5a5e, 0x8c1648, 0xc07a08, 0x3a2170, 0x0f4a2a, 0xb8380c, 0xd9dbdc, 0x123f8a];
+/** How each finish takes the light: metal flakes, roughness, and how much clear lacquer lies on top. */
+const FINISH = [[0.3, 0.42, 1], [0.75, 0.32, 1], [0.15, 0.62, 0.12]];
 
 /** What the player's car reflects: the real street round it, painted by the engine one side at a time. */
 export const LIVE = { tLive: { value: null as THREE.Texture | null }, uLive: { value: 0 } };
@@ -51,12 +52,12 @@ export class CityCar extends THREE.Group {
   /** damage in each zone, 0 to 1 */
   dent = new Float32Array(8);
   private hull = new THREE.Group(); private body = new THREE.Group(); private wheels: THREE.Group[] = []; private own: THREE.Material[] = []; private flames: THREE.Mesh | null = null; private bar: THREE.Mesh[] = [];
-  private lightsU = { uHead: { value: new THREE.Vector2(1, 1) }, uBrake: { value: 0 } }; private spin = 0; private roll = 0; private rollV = 0; private pitch = 0; private pitchV = 0; private speed = 0; private push = 0;
+  private lightsU = { uHead: { value: new THREE.Vector2(1, 1) }, uBrake: { value: 0 } }; private shineU = { value: 1 }; private spin = 0; private roll = 0; private rollV = 0; private pitch = 0; private pitchV = 0; private speed = 0; private push = 0;
   private radius = 0.36;
   /** The body appears as soon as its file has loaded. */
   constructor(color: number, id: string, name = "", police = false) {
-    super(); const base = police ? new THREE.Color(0.82, 0.83, 0.85) : new THREE.Color(PAINTS[color % PAINTS.length]), sign = { tSign: { value: police ? plate("POLIS", 200) : null } }, u = { uDent: { value: this.dent }, ...this.lightsU, ...LIVE, ...sign };
-    const make = (role: string, m: THREE.MeshStandardMaterial, h: { color?: string; rough?: string; normal?: string; light?: string; vars?: string; vertVars?: string; vertex?: string } = {}) => { this.own.push(m); return lit(m, { ...h, key: `car-${role}`, uniforms: u, vars: `${DENT_VARS} uniform vec2 uHead; uniform float uBrake,uLive; uniform samplerCube tLive; ${h.vars ?? ""}`, vertVars: `${DENT_VARS} ${h.vertVars ?? ""}`, vertex: DENT + (h.vertex ?? "") }); };
+    super(); const base = police ? new THREE.Color(0.82, 0.83, 0.85) : new THREE.Color(PAINTS[color % PAINTS.length][1]), sign = { tSign: { value: police ? plate("POLIS", 200) : null } }, u = { uDent: { value: this.dent }, uLacquer: this.shineU, ...this.lightsU, ...LIVE, ...sign };
+    const make = (role: string, m: THREE.MeshStandardMaterial, h: { color?: string; rough?: string; normal?: string; light?: string; vars?: string; vertVars?: string; vertex?: string } = {}) => { this.own.push(m); return lit(m, { ...h, key: `car-${role}`, uniforms: u, vars: `${DENT_VARS} uniform vec2 uHead; uniform float uBrake,uLive,uLacquer; uniform samplerCube tLive; ${h.vars ?? ""}`, vertVars: `${DENT_VARS} ${h.vertVars ?? ""}`, vertex: DENT + (h.vertex ?? "") }); };
     // the colour and finish of each small part travel with its points
     const TINT = { vertVars: "attribute vec4 aTint; attribute float aMetal; varying vec4 vTint; varying float vMetal;", vertex: "vTint=aTint; vMetal=aMetal;", vars: "varying vec4 vTint; varying float vMetal;", color: "diffuseColor.rgb=vTint.rgb*vTint.rgb;", rough: "roughnessFactor=max(.04,vTint.a);" };
     const paint = make(police ? "polis" : "paint", new THREE.MeshPhysicalMaterial({ color: base, metalness: police ? 0 : 0.35, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1 }), {
@@ -69,8 +70,9 @@ export class CityCar extends THREE.Group {
       rough: "roughnessFactor=mix(roughnessFactor,.6,max(worn,grime));",
       normal: "{ vec3 q=vBody*14.; normal=normalize(normal+vHurt*.55*(vec3(vnoise(q.xy),vnoise(q.yz+9.),vnoise(q.zx+4.))-.5)); }",
       // (9) Fresnel rim light where the body turns away, in the colour of the sky behind it, and the street mirrored in the lacquer
-      light: `float fres=pow(1.-saturate(dot(wN,wV)),4.); outgoingLight+=fres*(.6+.4*wN.y)*(uHorizon*.2+uZenith*.1+vec3(1.,.74,.44)*lampLight(vWPos,vec3(0.,1.,0.)).r*.12)*(1.-uLive*.6); ${shine("(1.-max(worn,grime))")}`,
+      light: `float fres=pow(1.-saturate(dot(wN,wV)),4.); outgoingLight+=fres*(.6+.4*wN.y)*(uHorizon*.2+uZenith*.1+vec3(1.,.74,.44)*lampLight(vWPos,vec3(0.,1.,0.)).r*.12)*(1.-uLive*.6); ${shine("(1.-max(worn,grime))*uLacquer")}`,
     });
+    this.coat = paint as THREE.MeshPhysicalMaterial; if (!police) this.repaint(color);
     const metal = (m: THREE.MeshStandardMaterial) => { const old = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { old.call(m, s, r); s.fragmentShader = s.fragmentShader.replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor=vMetal;"); }; return m; };
     const trim = metal(make("trim", new THREE.MeshStandardMaterial(), { ...TINT, light: `if(vTint.a<.3) ${shine("(1.+vMetal)", "vTint.a*8.")}` })), seat = trim;
     const glass = make("glass", new THREE.MeshStandardMaterial({ color: 0x050607, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.72, envMapIntensity: 1 }), { color: "float net=smoothstep(.06,.0,abs(vnoise(vBody.xz*11.+vBody.y*7.)-.5)); diffuseColor=mix(diffuseColor,vec4(vec3(.55),.95),net*smoothstep(.35,.7,vHurt));", light: `diffuseColor.a=mix(diffuseColor.a,1.,pow(1.-saturate(dot(wN,wV)),3.)); ${shine("1.6")}` });
@@ -94,7 +96,8 @@ export class CityCar extends THREE.Group {
       if (police) for (const k of [-1, 1]) { const m = new THREE.MeshBasicMaterial(); this.own.push(m); this.bar.push(mesh(new THREE.BoxGeometry(0.44, 0.09, 0.2).translate(k * 0.3, size[1] - 0.04, -0.18), m, this.body, false)); }
     }).catch((e) => console.warn(e));
   }
-  private gone = () => {};
+  private gone = () => {}; private coat!: THREE.MeshPhysicalMaterial;
+  repaint(color: number) { const [metal, rough, lacquer] = FINISH[Math.floor(color / PAINTS.length) % FINISH.length]; this.coat.color.set(PAINTS[color % PAINTS.length][1]); this.coat.metalness = metal; this.coat.roughness = rough; this.coat.clearcoat = lacquer; this.shineU.value = lacquer; }
   /** Adds a dent where something hit: x across the car, z along it, strength 0 to 1. */
   hit(x: number, z: number, strength: number) { ZONES.forEach(([a, b], i) => { const near = Math.max(0, 1 - Math.hypot(a - x, b - z) / 1.5); this.dent[i] = Math.min(1, this.dent[i] + strength * near); }); this.lamps(); }
   repair() { this.dent.fill(0); this.lamps(); }
@@ -123,9 +126,12 @@ export interface Everyday { near: THREE.BufferGeometry[]; far: THREE.BufferGeome
 export async function everyday(): Promise<Everyday> {
   const load = new THREE.TextureLoader(), at = `${import.meta.env.BASE_URL}cars/`, [{ parts, names }, skin, where] = await Promise.all([unpack<Packed & { names: string[] }>("traffic"), load.loadAsync(`${at}traffic.webp`), load.loadAsync(`${at}traffic-paint.webp`)]);
   skin.colorSpace = THREE.SRGBColorSpace; for (const t of [skin, where]) { t.flipY = false; t.anisotropy = 4; }
-  const material = lit(new THREE.MeshStandardMaterial(), { key: "everyday", uniforms: { tSkin: { value: skin }, tWhere: { value: where } }, vertVars: "attribute vec2 aUv; attribute vec4 aTint; attribute float aOn; varying vec2 vU; varying vec3 vKind; varying float vOn;", vars: "uniform sampler2D tSkin,tWhere; varying vec2 vU; varying vec3 vKind; varying float vOn;", vertex: "vU=aUv; vKind=aTint.rgb; vOn=aOn;",
+  const material = lit(new THREE.MeshStandardMaterial(), { key: "everyday", uniforms: { tSkin: { value: skin }, tWhere: { value: where } }, vertVars: "attribute vec2 aUv; attribute vec4 aTint; attribute vec3 aOn; attribute vec4 aHurt; varying vec2 vU; varying vec3 vKind,vOn; varying float vHurt;", vars: "uniform sampler2D tSkin,tWhere; varying vec2 vU; varying vec3 vKind,vOn; varying float vHurt;", vertex: `vU=aUv; vKind=aTint.rgb; vOn=aOn;
+    // crushed metal: the end that was hit folds in and buckles
+    { vec4 h=aHurt*vec4(smoothstep(.7,2.1,position.z),smoothstep(-.7,-2.1,position.z),smoothstep(.25,.85,position.x),smoothstep(-.25,-.85,position.x)); vec3 w=sin(position*vec3(9.,13.,8.))+sin(position.zxy*vec3(17.,11.,21.)); vHurt=max(max(h.x,h.y),max(h.z,h.w));
+      transformed.z+=(h.y-h.x)*(.5+.12*w.x)*smoothstep(1.5,.5,position.y); transformed.x+=(h.w-h.z)*(.22+.06*w.z); transformed+=w*vHurt*.03; transformed.y+=(h.x+h.y)*.07*smoothstep(.6,.95,position.y); }`,
     color: "vec3 skin=texture2D(tSkin,vU).rgb; float coat=texture2D(tWhere,vU).r*(1.-vKind.x); diffuseColor.rgb=vKind.x>.5?vec3(.012,.014,.016):mix(skin,diffuseColor.rgb*skin,coat);",
-    rough: "roughnessFactor=vKind.x>.5?.05:mix(.55,.24,coat);", light: "outgoingLight+=vOn*skin*(vKind.y>.5?vec3(1.,.93,.8)*(9.*uNight+2.*uRain):vKind.z>.5?vec3(1.,.1,.1)*(.2+4.*uNight+uRain):vec3(0.));" });
+    rough: "roughnessFactor=vKind.x>.5?.05:mix(.55,.24,coat)+vHurt*.3;", light: "float ok=1.-smoothstep(.4,.6,vHurt), blink=vOn.z*step(.5,fract(uTime*1.4)); outgoingLight+=ok*(vOn.x*skin*(vKind.y>.5?vec3(1.,.93,.8)*(9.*uNight+2.*uRain):vKind.z>.5?vec3(1.,.1,.1)*(.2+4.*uNight+uRain):vec3(0.))+(vKind.z>.5?vec3(1.,.03,.02)*vOn.y*3.5:vec3(0.)))+(vKind.y+vKind.z>.5?vec3(1.,.42,.02)*blink*5.:vec3(0.));" });
   return { near: names.map((n) => parts.get(n)!), far: names.map((n) => parts.get(`${n}-far`)!), material };
 }
 export const CROWD_COLORS = [0xe4e5e6, 0xd8dadc, 0x9a9fa4, 0x1b1d20, 0x3a3e43, 0x7a1418, 0x23446f, 0xb9bcbf].map((c) => new THREE.Color(c));

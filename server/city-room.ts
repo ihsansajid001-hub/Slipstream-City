@@ -1,9 +1,9 @@
 import type { WebSocket } from "ws";
-import { CITY_SPEED, GARAGE } from "../shared/garage.ts";
+import { CITY_SPEED, FINISHES, GARAGE, PAINTS } from "../shared/garage.ts";
 import { ground, spawn, touch } from "../shared/city.ts";
-import { COLORS, copId, JOIN_MS, MAX_PLAYERS, SIREN, type CarState, type ClientMsg, type Phase, type RoomInfo, type ServerMsg, type SharedRace } from "../shared/protocol.ts";
+import { copId, JOIN_MS, MAX_PLAYERS, SIREN, type CarState, type ClientMsg, type Phase, type RoomInfo, type ServerMsg, type SharedRace } from "../shared/protocol.ts";
 
-interface Driver { id: number; ws: WebSocket; name: string; color: number; car: number; slot: number; x: number; y: number; z: number; h: number; v: number; st: number; f: number; budget: number; heard: number; dents: number; cops: CarState[]; passed: number }
+interface Driver { id: number; ws: WebSocket; name: string; color: number; car: number; slot: number; x: number; y: number; z: number; h: number; v: number; st: number; f: number; budget: number; heard: number; dents: number; cops: CarState[]; passed: number; told: number }
 const WAIT = Number(process.env.JOIN_MS ?? JOIN_MS), LONGEST = 8 * 60_000, GRACE = 45_000;
 
 /** Free roam: people drive round the city together with no start or finish. */
@@ -33,8 +33,8 @@ export class CityRoom {
   join(ws: WebSocket, name: string, color?: number, car?: number) {
     let slot = 0; while (this.humans.some((d) => d.slot === slot)) slot++;
     const d: Driver = {
-      id: this.nextId++, ws, name, slot, ...spawn(slot), y: 0, v: 0, st: 0, f: 0, budget: 10, heard: Date.now(), dents: 0, cops: [], passed: 0,
-      color: Number.isInteger(color) && color! in COLORS ? color! : 0, car: Number.isInteger(car) && car! in GARAGE ? car! : 0,
+      id: this.nextId++, ws, name, slot, ...spawn(slot), y: 0, v: 0, st: 0, f: 0, budget: 10, heard: Date.now(), dents: 0, cops: [], passed: 0, told: 0,
+      color: Number.isInteger(color) && color! >= 0 && color! < PAINTS.length * FINISHES.length ? color! : 0, car: Number.isInteger(car) && car! in GARAGE ? car! : 0,
     };
     this.humans.push(d);
     this.host ||= d.id;
@@ -59,6 +59,7 @@ export class CityRoom {
     else if (m.t === "quit") { if (this.quit(id)) this.all({ t: "room", room: this.info() }); }
     else if (m.t === "gate") this.gate(d, m.g);
     else if (m.t === "cops") this.cops(d, m.u);
+    else if (m.t === "cars") this.cars(d, m.c);
     else if (m.t === "home") { if (this.quit(id)) this.all({ t: "room", room: this.info() }); const s = spawn(d.slot); Object.assign(d, s, { y: 0, v: 0, budget: 10 }); this.send(d, { t: "fix", ...s }); }
     else if (m.t === "s") this.move(d, m);
   }
@@ -98,6 +99,11 @@ export class CityRoom {
     const r = this.race, p = r?.racers.find((q) => q.id === d.id), now = Date.now(); if (!r || !p || p.finish !== null || now < r.startAt || g !== p.gate + 1 || now - Math.max(d.passed, r.startAt) < 700) return;
     p.gate = g; d.passed = now; if (g >= this.gates) { p.finish = now - r.startAt; this.ends = Math.min(this.ends, now + GRACE); }
     this.all({ t: "room", room: this.info() });
+  }
+  /** Passes on what the traffic near one driver is doing, so everybody sees the same jam and the same crash. */
+  private cars(d: Driver, c: unknown) {
+    const now = Date.now(); if (now - d.told < 150 || !Array.isArray(c) || c.length > 40 || !c.every((r) => Array.isArray(r) && r.length === 6 && r.every(Number.isFinite) && Number.isInteger(r[0]) && r[0] >= 0)) return;
+    d.told = now; for (const o of this.humans) if (o !== d && o.ws.bufferedAmount < 65536 && Math.hypot(o.x - d.x, o.z - d.z) < 700) this.send(o, { t: "cars", id: d.id, c });
   }
   private cops(d: Driver, u: unknown) {
     if (!Array.isArray(u) || u.length > 5) return;

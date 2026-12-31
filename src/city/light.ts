@@ -1,6 +1,7 @@
 // Time of day, and the lighting code every city material shares.
 import * as THREE from "three";
 import { HALF_X, HALF_Z } from "../../shared/city.ts";
+import type { Weather } from "../../shared/clock.ts";
 import { CAUSTIC } from "../gfx/glsl.ts";
 
 /** (1) Procedural noise, worked out once: smooth noise in red and four layers of it in green. Reading it back is far quicker than recalculating it for every pixel. */
@@ -17,7 +18,7 @@ function bakeNoise() {
 
 const col = () => ({ value: new THREE.Color() });
 export const U = {
-  uTime: { value: 0 }, uNight: { value: 0 }, uLit: { value: 0 }, uWet: { value: 0.3 }, uRain: { value: 0 }, uCloud: { value: 0.3 },
+  uTime: { value: 0 }, uNight: { value: 0 }, uLit: { value: 0 }, uWet: { value: 0.3 }, uRain: { value: 0 }, uCloud: { value: 0.3 }, uMist: { value: 0 }, uHaze: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uDiscDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: col(), uZenith: col(), uHorizon: col(), uGlow: col(),
   tFar: { value: null as THREE.Texture | null }, uFarM: { value: new THREE.Matrix4() }, tLamp: { value: null as THREE.Texture | null },
   tNoise: { value: bakeNoise() as THREE.Texture },
@@ -30,13 +31,13 @@ const KEYS: [number, number[], number[], number[], number[], number][] = [
   [-0.22, [0.0035, 0.006, 0.016], [0.022, 0.024, 0.036], [0, 0, 0], [0, 0, 0], 1.5],
   [-0.07, [0.022, 0.045, 0.13], [0.2, 0.12, 0.13], [0.35, 0.14, 0.06], [0, 0, 0], 1.35],
   [0.03, [0.09, 0.17, 0.38], [0.85, 0.46, 0.25], [1.5, 0.66, 0.24], [1.5, 0.62, 0.22], 1.05],
-  [0.2, [0.16, 0.27, 0.47], [0.66, 0.64, 0.62], [0.55, 0.42, 0.3], [4.6, 3.6, 2.6], 0.86],
-  [0.6, [0.17, 0.29, 0.5], [0.56, 0.65, 0.76], [0.3, 0.3, 0.28], [5.4, 5.0, 4.4], 0.8],
+  [0.2, [0.11, 0.23, 0.47], [0.62, 0.62, 0.64], [0.5, 0.36, 0.24], [6.2, 4.6, 3.1], 1.02],
+  [0.6, [0.085, 0.205, 0.47], [0.43, 0.57, 0.75], [0.2, 0.19, 0.16], [7.6, 6.7, 5.4], 1.08],
 ];
 const MOON = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
 
 /** Sets the sun, sky colours and street lights for an hour of the day, 0 to 24. */
-export function setTime(hour: number, w: { cloud: number; rain: number; wet: number }) {
+export function setTime(hour: number, w: Weather) {
   // Kuala Lumpur is almost on the equator: the sun is up from about 7 to 19 and passes nearly overhead
   const a = ((hour - 7) / 12) * Math.PI, sun = new THREE.Vector3(Math.cos(a), Math.sin(a) * 0.94, 0.33).normalize(), e = sun.y - 0.33 * 0.02;
   let i = 0; while (i < KEYS.length - 2 && e > KEYS[i + 1][0]) i++;
@@ -48,17 +49,21 @@ export function setTime(hour: number, w: { cloud: number; rain: number; wet: num
   U.uSunCol.value.setRGB(...mix(4)).multiplyScalar(1 - grey * 0.88);
   if (!day) U.uSunCol.value.setRGB(0.1, 0.14, 0.24).multiplyScalar(Math.min(1, (-0.02 - e) * 9) * (1 - grey * 0.8));
   U.uSunDir.value.copy(day ? sun : MOON); if (day && sun.y < 0.05) U.uSunDir.value.setY(0.05).normalize();
+  // smoke browns the whole sky and reddens the sun; mist pales the sky near the ground
+  const tint = (c: THREE.Color, r: number, g: number, b: number, k: number, amount: number) => { const l = (c.r * 0.3 + c.g * 0.6 + c.b * 0.1) * k; c.lerp(new THREE.Color(r * l, g * l, b * l), amount); };
+  tint(U.uZenith.value, 1.18, 0.97, 0.68, 2.6, w.haze * 0.85); tint(U.uHorizon.value, 1.14, 0.98, 0.72, 1.45, w.haze * 0.85); tint(U.uZenith.value, 0.98, 1, 1.04, 1.7, w.mist * 0.6); tint(U.uHorizon.value, 1, 1, 1.02, 1, w.mist * 0.5);
+  U.uSunCol.value.multiply(new THREE.Color(1 - 0.5 * w.haze, 1 - 0.68 * w.haze, 1 - 0.84 * w.haze)).multiplyScalar(1 - 0.45 * w.mist); U.uGlow.value.multiply(new THREE.Color(1, 1 - 0.35 * w.haze, 1 - 0.65 * w.haze)); U.uMist.value = w.mist; U.uHaze.value = w.haze;
   U.uDiscDir.value.copy(e > -0.16 ? sun : MOON);
   U.uNight.value = Math.max(0, Math.min(1, (0.1 + grey * 0.12 - e) / 0.16));
   // offices empty as the night goes on
   const late = hour < 6 ? 0.45 : hour > 22 ? 1 - (hour - 22) * 0.27 : 1;
   U.uLit.value = U.uNight.value * late;
-  U.uWet.value = 0.52 + 0.48 * w.wet; /* it rains most days, so the low spots always hold some water */ U.uRain.value = w.rain; U.uCloud.value = w.cloud;
+  U.uWet.value = 0.4 + 0.6 * w.wet; /* it rains most days, so the low spots always hold some water */ U.uRain.value = w.rain; U.uCloud.value = w.cloud;
   exposure = p[5] + (q[5] - p[5]) * f + grey * 0.3 * (1 - U.uNight.value);
 }
 
 export const LIGHT_GLSL = /* glsl */ `
-uniform float uTime,uNight,uLit,uWet,uRain,uCloud,uMirrorY,uMirrorOn; uniform vec3 uSunDir,uDiscDir,uSunCol,uZenith,uHorizon,uGlow;
+uniform float uTime,uNight,uLit,uWet,uRain,uCloud,uMist,uHaze,uMirrorY,uMirrorOn; uniform vec3 uSunDir,uDiscDir,uSunCol,uZenith,uHorizon,uGlow;
 uniform sampler2DShadow tFar; uniform mat4 uFarM,uMirrorM; uniform sampler2D tLamp,tMirror,tNoise;
 float hash21(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float hash31(vec3 p){ p=fract(p*.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
@@ -73,6 +78,7 @@ float farShadow(vec3 P){ vec3 c=(uFarM*vec4(P,1.)).xyz; vec2 e=abs(c.xy-.5); if(
   float s=0.; const float t=1.15/2048.; c.z-=.0007;
   s+=texture(tFar,c+vec3(-t,-t*.4,0.))+texture(tFar,c+vec3(t*.4,-t,0.))+texture(tFar,c+vec3(t,t*.4,0.))+texture(tFar,c+vec3(-t*.4,t,0.));
   return mix(s*.25,1.,smoothstep(.44,.497,max(e.x,e.y))); }
+float farShadow1(vec3 P){ vec3 c=(uFarM*vec4(P,1.)).xyz; vec2 e=abs(c.xy-.5); if(max(e.x,e.y)>.497||c.z>1.) return 1.; return texture(tFar,c); }
 /** Light from all the street lamps, from a map of them seen from above. */
 vec3 lampLight(vec3 P,vec3 N){ if(uNight<.01) return vec3(0.); vec2 q=P.xz/vec2(${(HALF_X * 2).toFixed(1)},${(HALF_Z * 2).toFixed(1)})+.5; vec2 l=texture2D(tLamp,vec2(q.x,q.y)).rg;
   float low=l.r*exp(-max(0.,P.y-3.)*.16),high=l.g*smoothstep(1.,3.5,P.y)*exp(-max(0.,P.y-16.)*.16);

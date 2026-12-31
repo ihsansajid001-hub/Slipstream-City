@@ -42,7 +42,12 @@ Central Kuala Lumpur at real scale, about 3.8 by 3.2 km round KLCC: 185 km of st
 - `shared/kl-map.js` holds the map and `scripts/build-map.ts` makes it from an OpenStreetMap extract. Where the source has no height for a building, the script estimates one. Building fronts are drawn by the game, so they are not copies of the real ones.
 - `shared/city.ts` answers what is road, what is solid and how high the ground is.
 - `shared/clock.ts` sets the time and weather, the same for everyone online.
+- `src/city/traffic.ts` is the drivers: they keep their distance, stop at red lights, give way, pull over for sirens and steer round a blocked lane. `src/bodies.ts` makes cars hit, spin and push each other as solid boxes.
 - `src/city/` draws it all.
+
+### Weather
+
+Eight kinds, following Kuala Lumpur: sunny, hot and humid, cloudy, drizzle, monsoon rain, thunderstorm, morning mist and haze. Mist comes early, storms build in the late afternoon, long rain belongs to the turn of the year and smoke haze to June to October. Each day in the city is the next month. Alone, you can pick the weather in Settings.
 
 ### Cars, damage and repairs
 
@@ -54,7 +59,7 @@ The files in `public/cars` and the building fronts are made by `scripts/build-ca
 
 ### Races, police and levels
 
-Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser.
+Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted: you pay a fine and the car loses a tenth of its horsepower, up to 30%, until you drive through a repair shop. From heat two they block roads, and from heat four they lay spikes that burst your tyres. Nitro opens at driver level 3. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser.
 
 With friends in the city, starting a race gives everyone 15 seconds to join with E; the server lines them up, counts the gates and decides who won. If nobody joins, you race computer drivers. Traffic is the same for everyone, and you see the police cars chasing other players.
 

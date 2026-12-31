@@ -1,10 +1,9 @@
-// Trees, palms and street lamps, drawn in tiles so only the nearby ones cost anything.
+// Trees, palms and street lamps. Only the ones round the camera are drawn.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { HALF_X, HALF_Z, props, type Prop } from "../../shared/city.ts";
+import { props, type Prop } from "../../shared/city.ts";
 import { lit, U } from "./light.ts";
 
-const TILE = 180;
 let seed = 5; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
 /** A square card of leaves, drawn once and cut out by its alpha. */
@@ -47,8 +46,8 @@ function lampGeometry() {
 }
 
 export function buildProps() {
-  const group = new THREE.Group(), tiles: { x: number; z: number; near: THREE.Object3D[]; far: THREE.Object3D[] }[] = [];
-  const foliage = (tex: THREE.Texture, key: string) => lit(new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.75 }), {
+  const group = new THREE.Group();
+  const foliage = (tex: THREE.Texture, key: string) => lit(new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.75 }), {
     key, vertVars: "attribute float aLeaf; varying float vLeaf;", vars: "varying float vLeaf;",
     vertex: `vLeaf=aLeaf;
       #ifdef USE_INSTANCING
@@ -62,17 +61,16 @@ export function buildProps() {
   });
   const leaves = foliage(leafTexture(false), "tree"), fronds = foliage(leafTexture(true), "palm");
   const pole = lit(new THREE.MeshStandardMaterial({ color: 0x59606a, roughness: 0.5, metalness: 0.5, side: THREE.DoubleSide }), { key: "lamp", vertVars: "attribute float aLeaf; varying float vLeaf;", vars: "varying float vLeaf;", vertex: "vLeaf=aLeaf;", light: "outgoingLight+=vLeaf*vec3(1.,.72,.4)*9.*uNight;" });
-  const kinds = { tree: { near: treeGeometry(54), far: treeGeometry(10), mat: leaves }, tall: { near: treeGeometry(50, 1), far: treeGeometry(9, 1), mat: leaves }, palm: { near: palmGeometry(), far: null, mat: fronds }, lamp: { near: lampGeometry(), far: null, mat: pole } };
+  const kinds = { tree: { near: treeGeometry(54), far: treeGeometry(11), mat: leaves }, tall: { near: treeGeometry(50, 1), far: treeGeometry(9, 1), mat: leaves }, palm: { near: palmGeometry(), far: null, mat: fronds }, lamp: { near: lampGeometry(), far: null, mat: pole } };
 
-  const cells = new Map<string, Prop[]>();
-  for (const p of props) { const k = `${Math.floor((p.x + HALF_X) / TILE)},${Math.floor((p.z + HALF_Z) / TILE)},${p.kind === "tree" && Math.sin(p.x * 12.9 + p.z * 78.2) > 0.1 ? "tall" : p.kind}`; let l = cells.get(k); if (!l) cells.set(k, (l = [])); l.push(p); }
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), by = new Map<string, (typeof tiles)[number]>();
-  for (const [key, list] of cells) {
-    const [i, j, kind] = key.split(",") as [string, string, keyof typeof kinds], k = kinds[kind], id = `${i},${j}`;
-    let t = by.get(id); if (!t) { t = { x: (+i + 0.5) * TILE - HALF_X, z: (+j + 0.5) * TILE - HALF_Z, near: [], far: [] }; by.set(id, t); tiles.push(t); }
-    const make = (g: THREE.BufferGeometry, shadow: boolean) => { const o = new THREE.InstancedMesh(g, k.mat, list.length); list.forEach((p, n) => o.setMatrixAt(n, m.compose(new THREE.Vector3(p.x, p.y, p.z), q.setFromAxisAngle(UP, p.a), new THREE.Vector3(p.s, p.s, p.s)))); o.computeBoundingSphere(); o.castShadow = shadow; o.receiveShadow = true; o.visible = false; group.add(o); return o; };
-    const n = make(k.near, true); t.near.push(n); if (k.far) t.far.push(make(k.far, false));
-  }
+  // the trees and lamps round the camera are picked out as it moves: full detail close by, a few cards further off
+  const lists = new Map<keyof typeof kinds, Prop[]>(), pose = new Map<Prop, THREE.Matrix4>(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
+  for (const p of props) { const k = p.kind === "tree" && Math.sin(p.x * 12.9 + p.z * 78.2) > 0.1 ? "tall" : p.kind; let l = lists.get(k); if (!l) lists.set(k, (l = [])); l.push(p); pose.set(p, new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q.setFromAxisAngle(UP, p.a), new THREE.Vector3(p.s, p.s, p.s))); }
+  const drawn = [...lists].map(([kind, list]) => {
+    const k = kinds[kind], make = (g: THREE.BufferGeometry, most: number, shadow: boolean) => { const o = new THREE.InstancedMesh(g, k.mat, Math.min(most, list.length)); o.count = 0; o.castShadow = shadow; o.receiveShadow = true; o.frustumCulled = false; group.add(o); return o; };
+    return { list, near: make(k.near, k.far ? 260 : 700, true), far: k.far ? make(k.far, 5000, false) : null };
+  });
+  let atX = 1e9, atZ = 0, atR = 0;
 
   // a soft halo round every lamp at night
   const lamps = props.filter((p) => p.kind === "lamp"), head = (p: Prop) => [p.x + Math.sin(p.a) * 2.2, p.y + 8.6, p.z + Math.cos(p.a) * 2.2] as const, g = new THREE.BufferGeometry();
@@ -87,7 +85,13 @@ export function buildProps() {
   return {
     group, halo, lamps: lamps.map((p) => { const h = head(p); return { x: h[0], y: p.y, z: h[2] }; }),
     update(x: number, z: number, reach: number) {
-      for (const t of tiles) { const d = Math.hypot(t.x - x, t.z - z), close = d < reach; for (const o of t.near) o.visible = close; for (const o of t.far) o.visible = !close && d < reach * 3.2; }
+      if (Math.hypot(x - atX, z - atZ) > 14 || reach !== atR) {
+        atX = x; atZ = z; atR = reach; const close = (reach * 0.4) ** 2, wide = (reach * 3) ** 2, mid = (reach * 1.3) ** 2;
+        for (const { list, near, far } of drawn) {
+          let n = 0, f = 0; for (const p of list) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < (far ? close : mid) && n < near.instanceMatrix.count) near.setMatrixAt(n++, pose.get(p)!); else if (far && d < wide && f < far.instanceMatrix.count) far.setMatrixAt(f++, pose.get(p)!); }
+          near.count = n; near.instanceMatrix.needsUpdate = true; if (far) { far.count = f; far.instanceMatrix.needsUpdate = true; }
+        }
+      }
       halo.visible = U.uNight.value > 0.02;
     },
   };

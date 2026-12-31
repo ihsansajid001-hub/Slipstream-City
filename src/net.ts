@@ -9,6 +9,7 @@ export class Net {
   id = 0; ping = 0;
   onRoom = (_: RoomInfo) => {};
   onFix = (_x: number, _z: number, _h: number) => {};
+  onCars = (_id: number, _c: number[][]) => {};
   onClose = (_: string) => {};
   private ws: WebSocket | null = null;
   private offset = 0; private bestPing = Infinity; private timer = 0;
@@ -37,7 +38,8 @@ export class Net {
       } else if (m.t === "w") {
         this.snaps.push({ n: m.n, c: new Map(m.c.map((c) => [c[0], c])) });
         if (this.snaps.length > 30) this.snaps.shift();
-      } else if (m.t === "fix") this.onFix(m.x, m.z, m.h);
+      } else if (m.t === "cars") this.onCars(m.id, m.c);
+      else if (m.t === "fix") this.onFix(m.x, m.z, m.h);
       else if (m.t === "pong") {
         this.ping = performance.now() - m.c;
         if (this.ping < this.bestPing) { this.bestPing = this.ping; this.offset = m.n + this.ping / 2 - Date.now(); }

@@ -1,7 +1,8 @@
 // Kuala Lumpur's buildings: real footprints and heights, with fronts drawn in the shader so they stay sharp up close.
 import * as THREE from "three";
-import { buildings, HALF_X, HALF_Z, repairs } from "../../shared/city.ts";
+import { buildings, HALF_X, HALF_Z, near, repairs } from "../../shared/city.ts";
 import { lit } from "./light.ts";
+import { shopSigns } from "./signs.ts";
 import { Builder, loadTexture } from "./streets.ts";
 
 const TILE = 420;
@@ -29,7 +30,8 @@ const COLOR = /* glsl */ `
   vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))),V=normalize(vWPos-cameraPosition); float into=max(.22,-dot(V,vNorm));
   float pick=fract(seed*13.7),front=style<.5?(pick<.4?0.:pick<.75?1.:2.):style<1.5?3.+floor(pick*4.99):style<2.5?(pick<.5?-1.:pick<.75?8.:9.):style<3.5?-1.:style<4.5?7.+floor(pick*2.99):-1.;
   #define BAND(x,a,b,w) (smoothstep((a)-(w),(a)+(w),x)-smoothstep((b)-(w),(b)+(w),x))
-  if(roof>.5){ wall=con*(.45+.5*fbm(vWPos.xz*.15))*mix(vec3(.9),vec3(.75,.62,.52),step(style,3.5)*step(2.5,style)); }
+  if(roof>1.5){ // a sign hung out over the pavement, read from top to bottom
+    float id=floor(seed*31.99); vec3 sg=texture2D(tShop,(vec2(mod(id,4.),7.-floor(id/4.))+clamp(vA.xy,.01,.99))/vec2(4.,8.)).rgb; wall=sg*.85; glow=sg*(.04+1.3*uNight); rgh=.45; } else if(roof>.5){ wall=con*(.45+.5*fbm(vWPos.xz*.15))*mix(vec3(.9),vec3(.75,.62,.52),step(style,3.5)*step(2.5,style)); }
   else {
     float avg; vec3 g=vec3(.05,.065,.08); float ground=step(vWPos.y,3.6);
     if(front>-.5){ // a photographed front, with its windows set back into the wall
@@ -60,11 +62,17 @@ const COLOR = /* glsl */ `
     } else { // Petronas Towers: steel rings between bands of glass
       float ring=BAND(f.y,.0,.42,aa.y); win=(1.-ring)*BAND(f.x,.04,.96,aa.x); avg=.55; wall=vec3(.62,.65,.68)*(.9+.2*BAND(f.y,.16,.3,aa.y)); metal=.75; rgh=.32; g=vec3(.1,.14,.18);
     }
-    // street level: shop windows under lit signs
-    if(ground>.5&&style<4.5){ float v=vWPos.y/3.6; float sign1=BAND(v,.76,.97,.01+aa.y); win=BAND(f.x,.05,.95,aa.x)*BAND(v,.04,.72,aa.y); avg=.6; g=vec3(.06,.07,.08); float hue=hash21(vec2(cell.x,seed*50.));
-      vec3 sc=.5+.5*cos(6.283*(hue+vec3(0.,.33,.67))); float has=step(.35,hash21(vec2(cell.x+9.,seed*20.))); float letters=step(.42,vnoise(vec2(f.x*26.,cell.x*7.+floor(v*46.)*.6)))*BAND(f.x,.12,.88,aa.x)*BAND(v,.81,.92,.01+aa.y);
-      wall=mix(wall*.8,mix(sc*.55,vec3(.85),letters),sign1*has); glow+=mix(sc,vec3(1.),letters)*sign1*has*1.7*uNight; float shut=step(.62,h2); g=mix(g,vec3(.3)*(.7+.3*step(.5,fract(v*22.))),shut);
-      glow+=(1.-shut)*win*mix(vec3(1.,.8,.55),vec3(.8,.92,1.),h1)*.85*uNight*(.35+.65*smoothstep(.0,.7,v)); }
+    // street level: shops you can look into, under their signs
+    if(ground>.5&&style<4.5){ float v=vWPos.y/3.6, r1=hash21(vec2(cell.x,seed*50.)), has=step(.18,hash21(vec2(cell.x+9.,seed*20.))), shut=step(.74,h2), bayW=clamp(abs(dFdx(vA.z)+dFdy(vA.z))/max(1e-5,abs(dFdx(vA.x)+dFdy(vA.x))),2.4,4.4);
+      float board=BAND(v,.76,.985,.008+aa.y)*BAND(f.x,.03,.97,aa.x), door=BAND(f.x,.60,.90,aa.x), post=BAND(f.x,.485,.51,aa.x)+BAND(f.x,.59,.605,aa.x); win=BAND(f.x,.05,.95,aa.x)*BAND(v,mix(.13,.015,door),.73,aa.y)*(1.-.9*min(1.,post)); avg=.55; front=-1.; tilt=vec2(0.); rgh=.8;
+      vec2 su=vec2(1.-(f.x-.03)/.94,(v-.76)/.225); float id=floor(r1*31.99); vec3 sg=textureGrad(tShop,(vec2(mod(id,4.),7.-floor(id/4.))+clamp(su,.01,.99))/vec2(4.,8.),vec2(dFdx(uv.x)/4.,dFdx(v)/2.),vec2(dFdy(uv.x)/4.,dFdy(v)/2.)).rgb;
+      wall=con*mix(vec3(.95,.93,.9),vec3(.5,.5,.52),step(.5,fract(seed*21.))); wall=mix(wall,sg*.85,board*has); glow+=sg*board*has*(.05+1.5*uNight);
+      // the shop itself: back wall with shelves, tiled floor, strip lights on the ceiling
+      vec2 eye=vec2(-dot(V,T),V.y)/into; float deep=3.+3.*r1,tx=1e3,wx=f.x*bayW,hy=vWPos.y; float tz=deep; if(eye.y>1e-3) tz=min(tz,(3.1-hy)/eye.y); if(eye.y<-1e-3) tz=min(tz,(.1-hy)/eye.y); if(abs(eye.x)>1e-3) tx=eye.x>0.?(bayW-wx)/eye.x:-wx/eye.x; float t=min(tz,tx); vec3 q=vec3(wx+eye.x*t,hy+eye.y*t,t); vec3 tone=mix(vec3(1.,.84,.62),vec3(.9,.97,1.),step(.45,h1)), in1;
+      if(q.y>3.05) in1=vec3(.5)+2.2*BAND(fract(q.z*.55),.35,.6,.03)*BAND(q.x/bayW,.2,.8,.03); else if(q.y<.15) in1=vec3(.34,.31,.28)*(.8+.3*step(.5,fract(floor(q.x*2.)*.5+floor(q.z*2.)*.5)));
+      else { vec2 w2=t<tx?vec2(q.x,q.y):vec2(q.z,q.y),sh=vec2(w2.x*5.,w2.y*2.6),ci=floor(sh); float kind2=fract(r1*7.); vec3 goods=mix(vec3(.42,.36,.3),.5+.5*cos(6.283*(hash21(ci+seed*9.)+vec3(0.,.3,.6))),.42)*(.45+.6*hash21(ci+11.)); float item=step(.3,hash21(ci+3.))*BAND(fract(sh.x),.1,.9,.06)*BAND(fract(sh.y),.08,.4+.45*hash21(ci+5.),.05)*step(w2.y,2.3); vec3 back=kind2<.4?vec3(.5,.47,.42):kind2<.7?vec3(.3,.19,.12):vec3(.22,.3,.3); in1=mix(back*(1.-.5*BAND(fract(sh.y),.0,.07,.04)*step(w2.y,2.3)),goods*.7,item*.9*step(kind2,.62)); if(kind2>.62) in1=mix(in1,vec3(.75,.7,.6),BAND(fract(w2.x*.7),.2,.8,.03)*BAND(w2.y,1.3,2.2,.03)*.7)*(.7+.3*step(1.05,w2.y)); }
+      in1*=tone*(1.-.09*t)*mix(1.,.6,smoothstep(1.,0.,q.y)); in1=mix(vec3(.3,.29,.27)*tone,in1,near1); g=mix(vec3(.05,.055,.06),vec3(.42)*(.65+.35*smoothstep(.2,.5,abs(fract(v*20.)-.5)*2.)),shut); if(shut>.5) rgh=.55;
+      glow+=(1.-shut)*win*in1*(.085+.8*uNight); wall=mix(wall,con*.4,BAND(v,.0,.03,aa.y)); }
     win=mix(avg,win,near1);
     // (2) window frames set into the wall
     vec2 e=vec2(dFdx(win),dFdy(win));
@@ -77,7 +85,7 @@ const COLOR = /* glsl */ `
     // lit crowns on the tall ones
     if(top>120.&&style<4.5){ float k=fract(seed*17.); vec3 cc=k<.35?vec3(.3,.5,1.):k<.6?vec3(1.,.8,.5):k<.8?vec3(.9,.2,.45):vec3(.3,1.,.8); glow+=cc*uNight*1.1*smoothstep(top-9.,top-1.,vWPos.y)*step(.35,fract(seed*23.)); }
     wall*=mix(.62,1.08,smoothstep(.2,.7,grime))*mix(1.,.8,smoothstep(8.,0.,vWPos.y));
-    wall=mix(wall,g,win); metal=mix(style>4.5?metal:0.,style<.5?metal:.55,win); rgh=mix(rgh,.05+.05*h2,win);
+    wall=mix(wall,g,win); metal=mix(style>4.5?metal:0.,style<.5?metal:.55,win); if(ground>.5&&style<4.5) metal=0.; rgh=mix(rgh,ground>.5&&h2>.74&&style<4.5?.5:.05+.05*h2,win);
   }
   diffuseColor.rgb=wall;`;
 
@@ -95,6 +103,15 @@ export function buildBuildings() {
       const w = l < 1.3 ? 0.001 : bays, y0 = b.y, y1 = b.h, v = t.vert([p[0], y0, p[1]], n, [u, y0 / 3.6, run, 0], info);
       t.vert([p[0], y1, p[1]], n, [u, y1 / 3.6, run, 0], info); t.vert([q[0], y0, q[1]], n, [u + w, y0 / 3.6, run + l, 0], info); t.vert([q[0], y1, q[1]], n, [u + w, y1 / 3.6, run + l, 0], info);
       t.i.push(v, v + 1, v + 2, v + 2, v + 1, v + 3); run += l;
+      // walls along a street get a concrete canopy over the pavement, and signs hung out from the front
+      if (l < 6 || y0 > 0.5 || y1 < 7 || b.style > 4) continue; const mx = (p[0] + q[0]) / 2 + n[0] * 3, mz = (p[1] + q[1]) / 2 + n[2] * 3; if (!near(mx, mz).some((o) => o.y < 1)) continue; const tile = t, dx = (q[0] - p[0]) / l, dz = (q[1] - p[1]) / l;
+      const box = (s0: number, s1: number, d0: number, d1: number, lo: number, hi: number, inf: number[], sign: boolean) => {
+        const at = (s: number, d: number, y: number) => [p[0] + dx * s + n[0] * d, y, p[1] + dz * s + n[2] * d]; const face = (c: number[][], m: number[]) => { const e = tile.p.length / 3; c.forEach((o, i) => tile.vert(o, m, sign ? [i % 2, i > 1 ? 1 : 0, 0, 0] : [0, 0, 0, 0], inf)); const w1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]], w2 = [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]], out = (w1[1] * w2[2] - w1[2] * w2[1]) * m[0] + (w1[2] * w2[0] - w1[0] * w2[2]) * m[1] + (w1[0] * w2[1] - w1[1] * w2[0]) * m[2]; if (out > 0) tile.i.push(e, e + 1, e + 2, e + 2, e + 1, e + 3); else tile.i.push(e, e + 2, e + 1, e + 1, e + 2, e + 3); };
+        face([at(s0, d1, lo), at(s0, d1, hi), at(s1, d1, lo), at(s1, d1, hi)], n); face([at(s0, d0, hi), at(s1, d0, hi), at(s0, d1, hi), at(s1, d1, hi)], [0, 1, 0]); face([at(s0, d0, lo), at(s1, d0, lo), at(s0, d1, lo), at(s1, d1, lo)], [0, -1, 0]);
+        face([at(s0, d1, hi), at(s0, d1, lo), at(s0, d0, hi), at(s0, d0, lo)], [-dx, 0, -dz]); face([at(s1, d0, hi), at(s1, d0, lo), at(s1, d1, hi), at(s1, d1, lo)], [dx, 0, dz]);
+      };
+      box(0.1, l - 0.1, 0, 1.5, 3.62, 3.86, info.slice(0, 2).concat(3.86, 1), false); const r1 = (i: number) => { const v = Math.sin(b.seed * 531 + k * 17.3 + i * 9.1) * 43758.5; return v - Math.floor(v); };
+      if (b.style > 0 && b.style < 4) for (let s = 3 + r1(0) * 4, i = 1; s < l - 2; s += 7 + r1(i) * 9, i++) if (r1(i + 20) > 0.35) { const h = 2.6 + r1(i + 40) * 1.6, lo = 4.6 + r1(i + 60); if (lo + h < y1) box(s, s + 0.16, 0.15, 1.05, lo, lo + h, [b.style, r1(i + 80), 0, 2], true); }
     }
     // rooftops: a set-back top floor on tall blocks, lift rooms, cooling units and masts
     let clear = 1e9, inside = false; for (let k = 0; k < b.p.length; k++) { const p = b.p[k], q = b.p[(k + 1) % b.p.length], ex = q[0] - p[0], ez = q[1] - p[1], f = Math.max(0, Math.min(1, ((cx - p[0]) * ex + (cz - p[1]) * ez) / (ex * ex + ez * ez))); clear = Math.min(clear, Math.hypot(p[0] + ex * f - cx, p[1] + ez * f - cz)); if (p[1] > cz !== q[1] > cz && cx < ((q[0] - p[0]) * (cz - p[1])) / (q[1] - p[1]) + p[0]) inside = !inside; }
@@ -127,7 +144,7 @@ export function buildBuildings() {
     shops.add(g);
   }
   const mat = lit(new THREE.MeshStandardMaterial(), {
-    key: "facade", uniforms: { tWaC: { value: loadTexture("wall_c", true) }, tGlass: { value: loadTexture("glass_c", true) }, tFaC: { value: layers("facade_c", 1024, true) }, tFaN: { value: layers("facade_n", 512) }, tFaM: { value: layers("facade_m", 512) } }, vars: "varying vec4 vA,vB; varying vec3 vNorm; uniform sampler2D tWaC,tGlass; uniform mediump sampler2DArray tFaC,tFaN,tFaM;",
+    key: "facade", uniforms: { tShop: { value: shopSigns() }, tWaC: { value: loadTexture("wall_c", true) }, tGlass: { value: loadTexture("glass_c", true) }, tFaC: { value: layers("facade_c", 1024, true) }, tFaN: { value: layers("facade_n", 512) }, tFaM: { value: layers("facade_m", 512) } }, vars: "varying vec4 vA,vB; varying vec3 vNorm; uniform sampler2D tWaC,tGlass,tShop; uniform mediump sampler2DArray tFaC,tFaN,tFaM;",
     vertVars: "attribute vec4 aA,aB; varying vec4 vA,vB; varying vec3 vNorm;", vertex: "vA=aA; vB=aB; vNorm=normal;", color: COLOR, rough: "roughnessFactor=rgh; ", light: "outgoingLight+=glow;",
     normal: "{ vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))); vec3 wn=vNorm; if(roof<.5) wn=normalize(vNorm+T*tilt.x+vec3(0.,tilt.y,0.)); normal=normalize((viewMatrix*vec4(wn,0.)).xyz); } metalnessFactor=metal;",
   });

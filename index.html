@@ -60,6 +60,7 @@
     <h2>Settings</h2>
     <div class="row"><label for="quality">Graphics</label><select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
     <div class="row"><label for="weather">Weather when alone</label><select id="weather"><option value="0">Live Malaysian weather</option></select></div>
+    <div class="row"><label for="fps-pick">Show speed</label><select id="fps-pick"><option value="off">Off</option><option value="on">Frames per second</option></select></div>
     <div class="row"><label for="mute">Sound</label><button id="mute" type="button"></button></div>
     <h3>Your progress on another device</h3>
     <div class="row wide"><label for="code">Copy your code here, then paste it into Settings on the other device</label><button id="code-copy" type="button">Copy code</button></div>
@@ -89,7 +90,7 @@
 
   <div id="hud" aria-hidden="true">
     <div id="left"><p id="where"></p><b id="h-a"></b><span id="h-b"></span><i class="bar"><s id="h-part"></s></i></div>
-    <div id="right"><b id="clock"></b><span id="sky"></span></div>
+    <div id="right"><b id="clock"></b><span id="sky"></span><span id="fps" hidden></span></div>
     <div id="chase"><b></b><span></span><i class="bar"><s></s></i></div>
     <div id="mapbox"><p id="district"></p><div id="tilt"><canvas id="round" width="460" height="300"></canvas></div><p id="street"></p><div id="heat"><i></i><i></i><i></i><i></i><i></i></div></div>
     <div id="speed"><div id="nitro"></div><b id="kmh">0</b><div><span id="gear">N</span><small>km/h</small></div><p id="hp"></p></div>

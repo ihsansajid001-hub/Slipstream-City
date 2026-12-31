@@ -1,5 +1,6 @@
 // Trees, palms and street lamps. Only the ones round the camera are drawn.
 import * as THREE from "three";
+import { castNear, SHADE } from "./batch.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { props, touch, type Prop } from "../../shared/city.ts";
 import { lit, U } from "./light.ts";
@@ -71,7 +72,7 @@ export function buildProps() {
   const lists = new Map<keyof typeof kinds, Prop[]>(), pose = new Map<Prop, THREE.Matrix4>(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
   for (const p of props) { const pick = Math.sin(p.x * 12.9 + p.z * 78.2), k = p.kind === "tree" ? (pick > 0.35 ? "tall" : pick < -0.45 && !touch(p.x, p.z, 5.5, 0) ? "rain" : "tree") : p.kind; let l = lists.get(k); if (!l) lists.set(k, (l = [])); l.push(p); pose.set(p, new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q.setFromAxisAngle(UP, p.a), new THREE.Vector3(p.s, p.s, p.s))); }
   const drawn = [...lists].map(([kind, list]) => {
-    const k = kinds[kind], make = (g: THREE.BufferGeometry, most: number, shadow: boolean) => { const o = new THREE.InstancedMesh(g, k.mat, Math.min(most, list.length)); o.count = 0; o.castShadow = shadow; o.receiveShadow = true; o.frustumCulled = false; group.add(o); return o; };
+    const k = kinds[kind], make = (g: THREE.BufferGeometry, most: number, shadow: boolean) => { const o = new THREE.InstancedMesh(g, k.mat, Math.min(most, list.length)); o.count = 0; if (shadow) castNear(o); o.receiveShadow = true; o.frustumCulled = false; group.add(o); return o; };
     return { list, near: make(k.near, k.far ? 260 : 700, true), far: k.far ? make(k.far, 5000, false) : null };
   });
   let atX = 1e9, atZ = 0, atR = 0;
@@ -90,9 +91,9 @@ export function buildProps() {
     group, halo, lamps: lamps.map((p) => { const h = head(p); return { x: h[0], y: p.y, z: h[2] }; }),
     update(x: number, z: number, reach: number) {
       if (Math.hypot(x - atX, z - atZ) > 14 || reach !== atR) {
-        atX = x; atZ = z; atR = reach; const close = (reach * 0.4) ** 2, wide = (reach * 3) ** 2, mid = (reach * 1.3) ** 2;
-        for (const { list, near, far } of drawn) {
-          let n = 0, f = 0; for (const p of list) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < (far ? close : mid) && n < near.instanceMatrix.count) near.setMatrixAt(n++, pose.get(p)!); else if (far && d < wide && f < far.instanceMatrix.count) far.setMatrixAt(f++, pose.get(p)!); }
+        atX = x; atZ = z; atR = reach; const close = (reach * 0.33) ** 2, wide = (reach * 3) ** 2, mid = (reach * 1.3) ** 2, shade = (SHADE + 14) ** 2;
+        for (const { list, near, far } of drawn) { const first = Math.min(shade, far ? close : mid);
+          let n = 0, f = 0; for (const p of list) if ((p.x - x) ** 2 + (p.z - z) ** 2 < first && n < near.instanceMatrix.count) near.setMatrixAt(n++, pose.get(p)!); near.userData.near = n; for (const p of list) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < first) continue; if (d < (far ? close : mid) && n < near.instanceMatrix.count) near.setMatrixAt(n++, pose.get(p)!); else if (far && d < wide && f < far.instanceMatrix.count) far.setMatrixAt(f++, pose.get(p)!); }
           near.count = n; near.instanceMatrix.needsUpdate = true; if (far) { far.count = f; far.instanceMatrix.needsUpdate = true; }
         }
       }

@@ -1,5 +1,6 @@
 // Everything flat: ground, parks, water, streets with their markings, and the flyovers.
 import * as THREE from "three";
+import { batch } from "./batch.ts";
 import { areas, near, roads, type Road } from "../../shared/city.ts";
 import { lit, U } from "./light.ts";
 
@@ -124,20 +125,24 @@ function ground(): THREE.Group {
   // streets are painted over one another, smallest first, so junctions never flicker
   const flat = new Builder(), deck = new Builder(), side = new Builder();
   /** Cuts a big mesh into squares of the city, so only the ones in view are drawn. */
-  const squares = (b: Builder, order: (kind: number, cls: number) => number, make: (g: THREE.BufferGeometry, order: number) => THREE.Mesh) => {
+  const squares = (b: Builder, order: (kind: number, cls: number) => number, m: THREE.MeshStandardMaterial) => {
     const cells = new Map<string, { b: Builder; seen: Map<number, number>; order: number }>(), S = 480;
     for (let k = 0; k < b.i.length; k += 3) {
       const v = b.i[k], o = order(b.a[v * 4 + 3], b.b[v * 4 + 1]), key = `${Math.floor(b.p[v * 3] / S)},${Math.floor(b.p[v * 3 + 2] / S)},${o}`; let c = cells.get(key); if (!c) cells.set(key, (c = { b: new Builder(), seen: new Map(), order: o }));
       for (let j = 0; j < 3; j++) { const w = b.i[k + j]; let n = c.seen.get(w); if (n === undefined) { n = c.b.vert(b.p.slice(w * 3, w * 3 + 3), b.n.slice(w * 3, w * 3 + 3), b.a.slice(w * 4, w * 4 + 4), b.b.slice(w * 4, w * 4 + 4)); c.seen.set(w, n); } c.b.i.push(n); }
     }
-    return [...cells.values()].map((c) => make(c.b.geometry(), c.order));
+    const layers = new Map<number, THREE.BufferGeometry[]>(); for (const c of cells.values()) { const l = layers.get(c.order); if (l) l.push(c.b.geometry()); else layers.set(c.order, [c.b.geometry()]); }
+    return [...layers].map(([o, l]) => { const mesh = batch(l, m); mesh.renderOrder = o; g.add(mesh); return mesh; });
   };
   const all = roads.map((r) => ({ r, st: stations(r), high: Math.max(...r.y) > 0.05 })).sort((a, b) => b.r.c - a.r.c);
-  const ribbon = (b: Builder, r: Road, st: Station[], half: number, kind: number, lift = 0) => {
+  /** Leaves out the points on straight stretches, where nothing painted on the road changes either. */
+  const straight = (st: Station[]) => { const out = [st[0]]; for (let k = 1, from = 0; k < st.length - 1; k++) { const a = st[from], c = st[k + 1], l = c.s - a.s; let ok = l < 60; for (let n = from + 1; ok && n <= k; n++) { const o = st[n], f = (o.s - a.s) / (l || 1), off = (p: keyof Station) => Math.abs(a[p] + (c[p] - a[p]) * f - o[p]); ok = off("x") < 0.02 && off("z") < 0.02 && off("y") < 0.01 && off("nx") < 0.003 && off("nz") < 0.003 && (off("j") < 0.02 || Math.min(a.j, o.j, c.j) > 6); } if (!ok) { out.push(st[k]); from = k; } } if (st.length > 1) out.push(st.at(-1)!); return out; };
+  const ribbon = (b: Builder, r: Road, all1: Station[], half: number, kind: number, lift = 0) => {
+    const st = straight(all1), N = r.c > 3 ? 8 : 14;
     const info = (o: Station) => [r.oneway ? 1 : 0, r.c, o.j, r.id % 97]; let last = -1;
     if (kind) for (const [o, h] of [[st[0], 1], [st.at(-1)!, 1]] as const) { // round ends close the gaps where roads meet at an angle
-      const c = b.vert([o.x, o.y + lift, o.z], UP, [0, o.s, r.w, 1], [1, r.c, 0, 0]); for (let k = 0; k < 14; k++) b.vert([o.x + Math.cos((k / 14) * Math.PI * 2) * half * h, o.y + lift, o.z + Math.sin((k / 14) * Math.PI * 2) * half * h], UP, [Math.cos((k / 14) * Math.PI * 2) * half, o.s, r.w, 1], [1, r.c, 0, 0]);
-      for (let k = 0; k < 14; k++) b.i.push(c, c + 1 + ((k + 1) % 14), c + 1 + k);
+      const c = b.vert([o.x, o.y + lift, o.z], UP, [0, o.s, r.w, 1], [1, r.c, 0, 0]); for (let k = 0; k < N; k++) b.vert([o.x + Math.cos((k / N) * Math.PI * 2) * half * h, o.y + lift, o.z + Math.sin((k / N) * Math.PI * 2) * half * h], UP, [Math.cos((k / N) * Math.PI * 2) * half, o.s, r.w, 1], [1, r.c, 0, 0]);
+      for (let k = 0; k < N; k++) b.i.push(c, c + 1 + ((k + 1) % N), c + 1 + k);
     }
     for (const o of st) {
       const v = b.vert([o.x - o.nx * half, o.y + lift, o.z - o.nz * half], UP, [-half, o.s, r.w, kind], info(o)); b.vert([o.x + o.nx * half, o.y + lift, o.z + o.nz * half], UP, [half, o.s, r.w, kind], info(o));
@@ -149,7 +154,7 @@ function ground(): THREE.Group {
   for (const { r, st, high } of all) if (!high) ribbon(flat, r, st, r.w / 2, 1);
   const road = (extra: object, key: string) => lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...extra }), { key, uniforms: tex, vars: VARS + MIRROR, ...VERT, color: ROAD_COLOR, rough: "roughnessFactor=rgh;", normal: flatNormal, light: wetLight });
   const turned: number[] = []; for (let k = flat.i.length - 3; k >= 0; k -= 3) turned.push(flat.i[k], flat.i[k + 1], flat.i[k + 2]); flat.i = turned;
-  const street = road(under(3), "street"); squares(flat, (kind, cls) => (kind ? 5 + cls * 0.05 : 5.5), (geo, o) => add(geo, street, o)); // widest streets first, pavements last
+  const street = road(under(3), "street"); squares(flat, (kind, cls) => (kind ? 5 + cls * 0.05 : 5.5), street); // widest streets first, pavements last
 
   // flyovers: a deck, walls along both edges and pillars underneath
   const wall = (a: Station, b: Station, r: Road, e: number, lo: (o: Station) => number, hi: (o: Station) => number, off: number) => {
@@ -180,13 +185,13 @@ function ground(): THREE.Group {
       }
     }
   }
-  const deckM = road({}, "deck"), top = squares(deck, () => 0, (geo, o) => add(geo, deckM, o));
+  const deckM = road({}, "deck"), top = squares(deck, () => 0, deckM);
   const wallC = { value: loadTexture("wall_c", true) }, wallN = { value: loadTexture("wall_n") };
   const conM = lit(new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), {
     key: "concrete", uniforms: { tWaC: wallC, tWaN: wallN }, vars: "varying vec4 vA,vB; uniform sampler2D tWaC,tWaN;", ...VERT,
     color: "vec2 uv=vA.xy*.3; diffuseColor.rgb=texture2D(tWaC,uv).rgb*(.55+.4*fbm(vec2(vA.x*.8,vA.y*.12)));",
-  }), con = squares(side, () => 0, (geo, o) => add(geo, conM, o));
-  g.userData = { solid: new Set([...top, ...con]), con: new Set(con) };
+  }), con = squares(side, () => 0, conM);
+  g.userData = { solid: new Set([...top, ...con]), con: new Set(con), small: g.children.filter((o) => o.renderOrder >= 5.19 && o.renderOrder <= 5.5) };
   return g;
 }
 export const buildGround = ground;

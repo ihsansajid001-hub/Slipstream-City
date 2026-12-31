@@ -1,5 +1,7 @@
 // Kuala Lumpur's buildings: real footprints and heights, with fronts drawn in the shader so they stay sharp up close.
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { batch } from "./batch.ts";
 import { buildings, HALF_X, HALF_Z, near, repairs } from "../../shared/city.ts";
 import { lit } from "./light.ts";
 import { buildLandmarks, replaced } from "./landmarks.ts";
@@ -153,16 +155,19 @@ export function buildBuildings() {
     for (const e of [-1, 1]) { const s = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1), sign()); s.position.set(0, 5.1, e * 6.68); s.rotation.y = e > 0 ? 0 : Math.PI; g.add(s); }
     shops.add(g);
   }
+  // every shop's parts of one material become a single object
+  { shops.updateMatrixWorld(true); const by = new Map<THREE.Material, THREE.BufferGeometry[]>(); shops.traverse((o) => { if (o instanceof THREE.Mesh) { const geo = (o.geometry as THREE.BufferGeometry).applyMatrix4(o.matrixWorld), l = by.get(o.material); if (l) l.push(geo); else by.set(o.material, [geo]); } });
+    shops.clear(); for (const [m, l] of by) { const o = new THREE.Mesh(mergeGeometries(l), m); o.castShadow = o.receiveShadow = m === steel; shops.add(o); } }
   const mat = lit(new THREE.MeshStandardMaterial(), {
     key: "facade", uniforms: { tShop: { value: shopSigns() }, tWaC: { value: loadTexture("wall_c", true) }, tGlass: { value: loadTexture("glass_c", true) }, tFaC: { value: layers("facade_c", 1024, true) }, tFaN: { value: layers("facade_n", 512) }, tFaM: { value: layers("facade_m", 512) } }, vars: "varying vec4 vA,vB; varying vec3 vNorm; uniform sampler2D tWaC,tGlass,tShop; uniform mediump sampler2DArray tFaC,tFaN,tFaM;",
     vertVars: "attribute vec4 aA,aB; varying vec4 vA,vB; varying vec3 vNorm;", vertex: "vA=aA; vB=aB; vNorm=normal;", color: COLOR, rough: "roughnessFactor=rgh; ", light: "outgoingLight+=glow;",
     normal: "{ vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))); vec3 wn=vNorm; if(roof<.5) wn=normalize(vNorm+T*tilt.x+vec3(0.,tilt.y,0.)); normal=normalize((viewMatrix*vec4(wn,0.)).xyz); } metalnessFactor=metal;",
   });
-  for (const t of tiles.values()) { const m = new THREE.Mesh(t.geometry(), mat); m.receiveShadow = true; group.add(m); }
-  group.add(buildLandmarks());
+  group.add(batch([...tiles.values()].map((t) => t.geometry()), mat), buildLandmarks());
   // the raised trim is only drawn close by
-  const trims = [...fine].filter(([, t]) => t.i.length).map(([key, t]) => { const m = new THREE.Mesh(t.geometry(), mat), k = Number(key), i = ((k % cols) + cols) % cols, j = Math.floor(k / cols); m.castShadow = m.receiveShadow = true; group.add(m); return { m, x: (i + 0.5) * TILE - HALF_X, z: (j + 0.5) * TILE - HALF_Z }; });
-  const update = (x: number, z: number) => { for (const t of trims) t.m.visible = Math.hypot(Math.max(0, Math.abs(t.x - x) - TILE / 2), Math.max(0, Math.abs(t.z - z) - TILE / 2)) < 110; };
+  const parts = [...fine].filter(([, t]) => t.i.length), trimmed = batch(parts.map(([, t]) => t.geometry()), mat); trimmed.castShadow = true; group.add(trimmed);
+  const trims = parts.map(([key]) => { const k = Number(key), i = ((k % cols) + cols) % cols, j = Math.floor(k / cols); return { on: true, x: (i + 0.5) * TILE - HALF_X, z: (j + 0.5) * TILE - HALF_Z }; });
+  const update = (x: number, z: number) => { trims.forEach((t, n) => { const on = Math.hypot(Math.max(0, Math.abs(t.x - x) - TILE / 2), Math.max(0, Math.abs(t.z - z) - TILE / 2)) < 110; if (on !== t.on) trimmed.setVisibleAt(n, (t.on = on)); }); };
   return { update, group, shops, shadowMaterial: DARK };
 }
 

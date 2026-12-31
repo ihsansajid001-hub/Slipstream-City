@@ -1,6 +1,7 @@
 // What stands along the streets: fences, railings, barriers, cones, old tyres, bags and manhole covers.
 // It is worked out from the street map as you get near, and flies when a car hits it.
 import * as THREE from "three";
+import { castNear, SHADE } from "./batch.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { HALF_X, HALF_Z, near, parked, pointOn as along, repairs, roads, touch, type Road } from "../../shared/city.ts";
 import { unpack } from "./cars.ts";
@@ -30,7 +31,7 @@ export class Dressing extends THREE.Group {
   constructor() {
     super();
     for (const r of roads) if (r.c < 4 && r.p.length > 1 && Math.max(...r.y) < 0.3) for (let s = 12; s < r.length - 12; s += STEP) for (const side of [-1, 1]) { const p = along(r, s, 0), k = this.key(p.x, p.z); let l = this.blocks.get(k); if (!l) this.blocks.set(k, (l = [])); l.push({ r, s, side }); }
-    const add = (kind: Kind, g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.InstancedMesh(g, m, KINDS[kind][0]); o.count = 0; o.frustumCulled = false; o.castShadow = kind !== "manhole"; o.receiveShadow = true; this.meshes.set(kind, o); this.add(o); };
+    const add = (kind: Kind, g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.InstancedMesh(g, m, KINDS[kind][0]); o.count = 0; o.frustumCulled = false; if (kind !== "manhole") castNear(o); o.receiveShadow = true; this.meshes.set(kind, o); this.add(o); };
     const plain = lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, metalness: 0.15 }), { key: "fence", vertVars: "attribute vec4 aCol; attribute float aWire; varying vec4 vCol; varying float vWire; varying vec2 vAt;", vertex: "vCol=aCol; vWire=aWire; vAt=position.xy;", vars: "varying vec4 vCol; varying float vWire; varying vec2 vAt;",
       color: `if(vWire>.5){ vec2 d=vec2(vAt.x+vAt.y,vAt.x-vAt.y)/.075, w=fwidth(d), e=abs(fract(d)-.5); float close=1.-smoothstep(.25,.7,max(w.x,w.y)), on=step(min(e.x,e.y),.035+.5*max(w.x,w.y)); if(mix(step(1.5,mod(floor(gl_FragCoord.x),2.)+mod(floor(gl_FragCoord.y),2.)),on,step(.5,close))<.5) discard; }
         diffuseColor.rgb=vCol.rgb*(.7+.5*vnoise(vAt*9.+vWPos.xz)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.05,.02),smoothstep(.62,.85,vnoise(vWPos.xz*3.+vWPos.y*5.))*.5*step(vCol.r,.5));`, rough: "roughnessFactor=vCol.a;" });
@@ -80,11 +81,11 @@ export class Dressing extends THREE.Group {
     for (const o of this.flying) { const v = o.v!; v[1] -= 9.8 * dt; o.x += v[0] * dt; o.y += v[1] * dt; o.z += v[2] * dt; const low = o.kind === "cone" || o.kind === "tyre" || o.kind === "bag" ? 0.12 : 0.06; if (o.y < low && v[1] < 0) { o.y = low; v[1] *= -0.32; const drag = Math.exp(-dt * 9); for (const i of [0, 2, 3, 4, 5]) v[i] *= drag; } o.q!.premultiply(spin.setFromEuler(e.set(v[3] * dt, v[4] * dt, v[5] * dt))); }
     const moving = this.flying.length > 0; this.flying = this.flying.filter((o) => Math.abs(o.v![0]) + Math.abs(o.v![2]) + Math.abs(o.v![1]) > 0.25 || o.y > 0.2);
     if (!moving && Math.hypot(this.at.x - x, this.at.y - z) < 10) return; this.at.set(x, z);
-    for (const m of this.meshes.values()) m.count = 0; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), list: { o: Item; d: number }[] = [], live = new Set<string>();
+    for (const m of this.meshes.values()) m.count = m.userData.near = 0; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), list: { o: Item; d: number }[] = [], live = new Set<string>();
     for (let a = -REACH; a < REACH + CELL; a += CELL) for (let b = -REACH; b < REACH + CELL; b += CELL) { const k = this.key(x + a, z + b); if (live.has(k)) continue; live.add(k); for (const o of this.cells.get(k) ?? this.fill(k)) { const d = Math.hypot(o.x - x, o.z - z); if (d < REACH) list.push({ o, d }); } }
     if (!moving) for (const k of this.cells.keys()) if (!live.has(k)) this.cells.delete(k); // put right again once nobody is near
     list.sort((a, b) => a.d - b.d);
-    for (const { o } of list) { const m = this.meshes.get(o.kind); if (!m || m.count >= KINDS[o.kind][0]) continue; m.setMatrixAt(m.count++, m4.compose(p.set(o.x, o.y + (o.kind === "manhole" ? -0.045 : 0), o.z), o.q ?? q.setFromAxisAngle(UP, o.h), one)); }
+    for (const { o, d } of list) { const m = this.meshes.get(o.kind); if (!m || m.count >= KINDS[o.kind][0]) continue; m.setMatrixAt(m.count++, m4.compose(p.set(o.x, o.y + (o.kind === "manhole" ? -0.045 : 0), o.z), o.q ?? q.setFromAxisAngle(UP, o.h), one)); if (d < SHADE + 10) m.userData.near = m.count; }
     for (const m of this.meshes.values()) { m.instanceMatrix.needsUpdate = true; m.visible = m.count > 0; }
   }
 }

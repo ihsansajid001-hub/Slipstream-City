@@ -51,7 +51,7 @@ The scene is drawn with about a third to a half of the picture's pixels and rebu
 
 ### Weather
 
-Eight kinds, following Kuala Lumpur: sunny, hot and humid, cloudy, drizzle, monsoon rain, thunderstorm, morning mist and haze. Mist comes early, storms build in the late afternoon, long rain belongs to the turn of the year and smoke haze to June to October. Each day in the city is the next month. Alone, you can pick the weather in Settings.
+Eight kinds, following Kuala Lumpur: sunny, hot and humid, cloudy, drizzle, monsoon rain, thunderstorm, morning mist and haze. Mist comes early, storms build in the late afternoon, long rain belongs to the turn of the year and smoke haze to June to October. Each day in the city is the next month. Alone, you can pick the weather in Settings. Settings can also show the frames per second. When a computer cannot keep up, the game first draws reflections less often and lowers the sharpness last, and only if that really helps.
 
 ### Cars, damage and repairs
 

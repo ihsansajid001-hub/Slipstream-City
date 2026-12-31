@@ -130,6 +130,9 @@ const quality = $<HTMLSelectElement>("quality"); quality.value = localStorage.ge
 const applyQuality = () => { localStorage.setItem("quality", quality.value); engine.setQuality(quality.value === "auto" ? (touchScreen ? "low" : "medium") : (quality.value as Quality)); slow = 0; };
 quality.addEventListener("change", () => { applyQuality(); quality.blur(); });
 
+const fpsPick = $<HTMLSelectElement>("fps-pick"); fpsPick.value = localStorage.getItem("fps") === "on" ? "on" : "off"; let shown1 = 0, shownAt = 0;
+fpsPick.addEventListener("change", () => { localStorage.setItem("fps", fpsPick.value); fpsPick.blur(); });
+
 // ---------- online ----------
 let inRoom = false;
 net.onRoom = (r: RoomInfo) => {
@@ -221,7 +224,7 @@ function frame(t: number) {
     slowmo = Math.max(0, slowmo - raw); const still = life.waiting, rate = slowmo > 0 ? 0.28 : 1, sdt = dt * rate;
     const mine = models.get(net.id)!, input = still || !playing ? { steer: 0, gas: 0, brake: still || car.vf > 0.5 ? 1 : 0, drift: false, boost: false } : readControls(); if (still) car.vf = car.vl = 0; car.nitro = career.nitro; const around = life.begin(car, now / 1000, sdt, U.uNight.value, seen); acc = Math.min(acc + raw * rate, 0.25); car.wet = w.wet > 0.42 ? Math.max(w.rain, (w.wet - 0.42) / 0.58) : w.rain;
     while (acc >= 1 / 120) { acc -= 1 / 120; car.step(1 / 120, input, around); }
-    life.update(car, sdt, camLook); sound.siren(life.siren(car.x, car.z)); sound.blades(life.chopper.near(car)); if (life.flash > 0.95) sound.shutter(); for (const q of life.smoking) if (Math.random() < dt * 22) smoke.emit("steam", q.x, q.y, q.z, 0, 1.3, 0); guide(t); drawLife(); signs.update(now / 1000, dt);
+    life.update(car, sdt, camLook); sound.siren(life.siren(car.x, car.z)); sound.blades(life.chopper.near(car)); if (life.flash > 0.95) sound.shutter(); for (const q of life.smoking) if (Math.random() < dt * 22) smoke.emit("steam", q.x, q.y, q.z, 0, 1.3, 0); guide(t); drawLife(); signs.update(now / 1000, dt, car.x, car.z);
     for (const o of life.brain.horns) sound.horn(Math.max(0, 1 - Math.hypot(o.x - car.x, o.z - car.z) / 70)); if (honking() && playing && t - lastHorn > 420) { lastHorn = t; sound.horn(1, true); }
     if (r!.players.length > 1 && t - lastTold > 220) { lastTold = t; const c = life.brain.report(car.x, car.z, people()); if (c.length) net.send({ t: "cars", c }); }
     const hx = Math.sin(car.h), hz = Math.cos(car.h), px = car.x + (hx * car.vf - hz * car.vl) * acc, pz = car.z + (hz * car.vf + hx * car.vl) * acc, y = car.y + car.climb * car.vf * acc;
@@ -256,6 +259,7 @@ function frame(t: number) {
     engine.rush += ((calm.matches ? 0 : Math.max(0, v - 40) / 32 + (boosting ? 0.35 : 0)) - engine.rush) * (1 - Math.exp(-dt * 6)); snap = film || slowmo > 0; focus.set(px + dx * 24, y, pz + dz * 24);
     const L = engine.headlight; L.intensity = 240 * U.uNight.value * (0.1 + 0.9 * mine.headlights); L.position.set(px + hx * 1.9, y + 0.75, pz + hz * 1.9); L.target.position.set(px + hx * 30, y - 0.6 + car.climb * 30, pz + hz * 30);
     if (frames % 3 === 0) drawMap($<HTMLCanvasElement>("round"), px, pz, car.h, v, { ...life.marks2(), friends: dots, races: life.race || life.getaway ? [] : spots.filter(shown).map((r) => ({ x: r.x, z: r.z, won: career.wins.has(r.id), kind: r.kind })), path: life.race?.line ?? way, goal: way && goal, heat: life.heat });
+    shown1++; if (t - shownAt > 1000) { $("fps").hidden = fpsPick.value !== "on"; text($("fps"), `${Math.round((shown1 * 1000) / (t - shownAt))} fps, ${engine.renderer.domElement.width} x ${engine.renderer.domElement.height}, detail ${Math.round(engine.scale * 100)}%`); shown1 = 0; shownAt = t; }
     if (t > slowHud) { slowHud = t + 200; const m = Math.floor(((hour % 1) * 60) / 5) * 5, road = roadAt(car.x, car.z, car.y)?.r.name; text($("clock"), `${String(Math.floor(hour)).padStart(2, "0")}:${String(m).padStart(2, "0")}`); text($("sky"), `${w.name === "Sunny" && U.uNight.value > 0.5 ? "Clear" : w.name}, ${MONTHS[monthAt(sky)]}`); if (road) text($("street"), road); text($("district"), net.room!.open ? "Kuala Lumpur" : `Private city ${net.room!.code}`); }
     text($("big"), performance.now() < noteUntil ? note : ""); $("big").classList.toggle("count", /^(\d|Go)$/.test(note)); cam.updateMatrixWorld(); drawTags(r!.players);
   } else {
@@ -270,7 +274,7 @@ function frame(t: number) {
   if (stage && driving) stage.visible = false; if (!driving) engine.drops = 0;
   // tropical storms bring lightning, at the same moment for everyone
   const slot = Math.floor(now / 9000), chance = Math.abs(Math.sin(slot * 91.7) * 43758.5) % 1, since = now - slot * 9000 - 2000 * chance; if (w.storm > 0.5 && chance < 0.5 && since > 0 && since < 400) { if (boltAt !== slot) { boltAt = slot; sound.thunder(chance * 2.5); } engine.flash = calm.matches ? 0 : Math.max(0, Math.exp(-since / 60) + (since > 130 ? Math.exp(-(since - 130) / 80) * 0.8 : 0)) * 0.9; } else engine.flash = 0; engine.flash = Math.max(engine.flash, life.flash * (calm.matches ? 0.15 : 0.8));
-  debris.update(dt * (slowmo > 0 ? 0.28 : 1)); rain.update(w.rain, cam, focus.y, engine.height, dt); sound.setRain(w.rain); engine.heat = calm.matches ? 0 : w.heat * Math.max(0, U.uSunDir.value.y - 0.3) * 1.5 * (1 - U.uNight.value); smoke.update(dt * (slowmo > 0 ? 0.28 : 1), engine.height); cam.getWorldDirection(camLook).setY(0).normalize(); crowd.update(cam.position.x, cam.position.z, driving ? 300 : 150, driving ? life.moving : []); engine.dressing.update(cam.position.x, cam.position.z, dt); engine.fliers.update(cam.position.x, cam.position.z, now / 1000, dt, hour, w.rain, { x: car.x, z: car.z, v: car.vf }); engine.shiny = driving ? models.get(net.id) ?? null : stage; engine.render(t / 1000, focus);
+  debris.update(dt * (slowmo > 0 ? 0.28 : 1)); rain.update(w.rain, cam, focus.y, engine.height, dt); sound.setRain(w.rain); engine.heat = calm.matches ? 0 : w.heat * Math.max(0, U.uSunDir.value.y - 0.3) * 1.5 * (1 - U.uNight.value); smoke.update(dt * (slowmo > 0 ? 0.28 : 1), engine.height); cam.getWorldDirection(camLook).setY(0).normalize(); crowd.update(cam.position.x, cam.position.z, driving ? 300 : 150, driving ? life.moving : [], camLook.x, camLook.z); engine.dressing.update(cam.position.x, cam.position.z, dt); engine.fliers.update(cam.position.x, cam.position.z, now / 1000, dt, hour, w.rain, { x: car.x, z: car.z, v: car.vf }); engine.shiny = driving ? models.get(net.id) ?? null : stage; engine.render(t / 1000, focus);
 }
 applyQuality();
 if (import.meta.env.DEV) Object.assign(window, { game: { sound, life, races, career, engine, car, net, models, solo, repairs, U, pace: () => pace } });

@@ -65,7 +65,7 @@ export class CityEngine {
   private live = new THREE.WebGLCubeRenderTarget(128, { stencilBuffer: true, type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); private liveCam = new THREE.CubeCamera(0.5, 900, this.live); private side = 0; private tick = 0;
   /** the car whose paint mirrors the street; it is left out of its own reflection */
   shiny: THREE.Object3D | null = null;
-  private outW = 0; private outH = 0; private past = [0, 1].map(() => half()); private turn = 0; private frame = 0; private lastView = new THREE.Matrix4(); private taaMat: THREE.ShaderMaterial; /** forget the last picture, after the camera has jumped */ cut = true; private lastAt = new THREE.Vector3();
+  private outW = 0; private outH = 0; private past = [0, 1].map(() => half()); private turn = 0; private frame = 0; private lastView = new THREE.Matrix4(); private lastCar = new THREE.Matrix4(); private taaMat: THREE.ShaderMaterial; /** forget the last picture, after the camera has jumped */ cut = true; private lastAt = new THREE.Vector3();
   private sum = half(); private copyMat = new THREE.ShaderMaterial({ uniforms: { tIn: { value: null as THREE.Texture | null } }, vertexShader: VERT, fragmentShader: "varying vec2 vUv; uniform sampler2D tIn; void main(){ gl_FragColor=texture2D(tIn,vUv); }", depthTest: false, depthWrite: false });
   fliers = new Fliers(); private quad = new FullScreenQuad(); private bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.34, 0.55, 1.0);
   private pm: THREE.PMREMGenerator; private envScene = new THREE.Scene(); private envRT: THREE.WebGLRenderTarget | null = null; private envKey = "";
@@ -98,8 +98,8 @@ export class CityEngine {
     });
     // each picture is taken a fraction of a pixel to one side and laid over the last ones, which smooths every edge and all fine detail
     this.taaMat = new THREE.ShaderMaterial({
-      uniforms: { ...this.depthU, tNow: { value: this.lit.texture }, tWas: { value: null }, uBack: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uKeep: { value: 0 }, uJit: { value: new THREE.Vector2() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
-      fragmentShader: `varying vec2 vUv; uniform sampler2D tNow,tWas,tDepth; uniform mat4 uInvProj,uBack; uniform vec2 uPx,uJit; uniform float uKeep;
+      uniforms: { ...this.depthU, tNow: { value: this.lit.texture }, tWas: { value: null }, uBack: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uKeep: { value: 0 }, uJit: { value: new THREE.Vector2() }, uCarIn: { value: new THREE.Matrix4() }, uCarBack: { value: new THREE.Matrix4() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
+      fragmentShader: `varying vec2 vUv; uniform sampler2D tNow,tWas,tDepth; uniform mat4 uInvProj,uBack,uCarIn,uCarBack; uniform vec2 uPx,uJit; uniform float uKeep;
         vec3 sq(vec3 c){ return c/(1.+max(c.r,max(c.g,c.b))); } vec3 un(vec3 c){ return c/max(1e-3,1.-max(c.r,max(c.g,c.b))); }
         vec3 clip1(vec3 h,vec3 m,vec3 s){ vec3 d=h-m,a=abs(d/max(s,1e-4)); float k=max(a.r,max(a.g,a.b)); return k>1.?m+d/k:h; }
         // reading the last picture with a sharp filter keeps it from going soft over time
@@ -108,11 +108,9 @@ export class CityEngine {
         void main(){ // the scene has fewer pixels than the picture: weigh the nine nearest by how close they really fell
           vec2 q=vUv/uPx-uJit,id=floor(q)+.5; vec3 c=vec3(0.),m=c,v=c; float W=0.,z=1.,best=0.; vec2 at=id*uPx;
           for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 o=vec2(x,y),u=(id+o)*uPx; vec3 k=sq(texture2D(tNow,u).rgb); vec2 d=id+o-q; float w=exp(-2.2*dot(d,d)); c+=k*w; W+=w; best=max(best,w); m+=k; v+=k*k; if(x*y==0){ float e=texture2D(tDepth,u).r; if(e<z){ z=e; at=u; } } }
-          c/=W; m/=9.; vec3 s=sqrt(max(v/9.-m*m,0.))*1.2+.002;
-          vec4 p=uInvProj*vec4(at*2.-1.,z*2.-1.,1.); p/=p.w; float near=-p.z; vec4 w=uBack*vec4(p.xyz,1.); vec2 was=w.xy/w.w*.5+.5+(vUv-at-uJit*uPx);
+          c/=W; m/=9.; vec3 s=sqrt(max(v/9.-m*m,0.))*1.35+.002;
+          vec4 p=uInvProj*vec4(at*2.-1.,z*2.-1.,1.); p/=p.w; vec3 b=abs((uCarIn*vec4(p.xyz,1.)).xyz-vec3(0.,.86,0.)); bool mine=b.x<1.2&&b.y<.8&&b.z<2.75; /* your own car moves with the camera: follow it exactly */ vec4 w=(mine?uCarBack:uBack)*vec4(p.xyz,1.); vec2 was=w.xy/w.w*.5+.5+(vUv-at-uJit*uPx);
           vec3 h=sq(old(was)); float keep=uKeep*step(0.,was.x)*step(was.x,1.)*step(0.,was.y)*step(was.y,1.);
-          // your own car moves with the camera, so what was at this very spot may fit better
-          if(near<11.){ vec3 h2=sq(texture2D(tWas,vUv).rgb); if(distance(h2,m)<distance(h,m)) { h=h2; keep=uKeep; } }
           float far1=length(clip1(h,m,s)-h); h=clip1(h,m,s); float bad=min(.35,far1*2.5); keep=mix(keep,1.-(1.-keep)*best,step(.01,keep))*(1.-bad); // where the old picture does not fit, soften the hard edge instead
           c=mix(c,m,clamp((uKeep-keep)/.9,0.,1.)*.5*smoothstep(.05,.25,s.r+s.g+s.b)); gl_FragColor=vec4(un(mix(c,h,keep)),1.); }`,
     });
@@ -154,15 +152,17 @@ export class CityEngine {
   }
 
   /** shimmer of hot air, 0 to 1 */ heat = 0; private ahead = new THREE.Vector3();
-  private busy = 0; private rest = 0; private cap = 0.85; private calm = 0;
+  private busy = 0; private rest = 0; private cap = 0.85; /** share of the picture's own size, lowered last of all */ private size = 1; private calm = 0;
   /** Draws fewer pixels when the computer cannot keep up, and more again when it can. `ms` is how long a frame takes. */
   adapt(ms: number, dt: number) {
     if ((this.rest -= dt) > 0) return; this.busy = this.busy * 0.94 + ms * 0.06; const was = this.scale; this.calm += dt; if (this.calm > 15) { this.cap = Math.min(1, this.cap + 0.05); this.calm = 0; }
+    if (this.busy > 23 && was <= 0.581 && this.size > 0.72) { this.size = Math.max(0.72, this.size - 0.07); this.rest = 2.5; this.busy = 19; this.resize(); return; }
+    if (this.busy < 17.2 && was > 0.8 && this.size < 1) { this.size = Math.min(1, this.size + 0.07); this.rest = 8; this.resize(); return; }
     if (this.busy > 18.6 && was > 0.58) { this.scale = Math.max(0.58, was - (this.busy > 24 ? 0.1 : 0.05)); this.cap = this.scale; this.calm = 0; } else if (this.busy < 17.4 && was < this.cap) this.scale = Math.min(this.cap, was + 0.05); if (was !== this.scale) { this.rest = this.scale > was ? 4 : 1; this.busy = 18; this.resize(); }
   }
 
   setQuality(q: Quality) {
-    this.quality = q; const l = LEVELS[q]; this.aoMat?.dispose(); this.fogMat?.dispose();
+    this.quality = q; this.size = 1; const l = LEVELS[q]; this.aoMat?.dispose(); this.fogMat?.dispose();
     // (4) ambient occlusion from the depth buffer
     this.aoMat = new THREE.ShaderMaterial({
       uniforms: { ...this.depthU, uScale: { value: 1 }, uAspect: { value: 1 }, uPx: { value: new THREE.Vector2() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
@@ -185,9 +185,9 @@ export class CityEngine {
     this.main.dispose(); this.main.samples = l.msaa; this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; this.sun.shadow.mapSize.set(l.shadow, l.shadow); this.resize();
   }
   resize() {
-    const l = LEVELS[this.quality]; const full = Math.min(devicePixelRatio, l.ratio), part = 1; // the screen itself stretches the last little bit for free
-    this.renderer.setPixelRatio(full); this.renderer.setSize(innerWidth, innerHeight, false);
-    const o = this.renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(part).round(), s = o.clone().multiplyScalar(this.scale).round(); this.height = s.y; const hw = Math.max(1, s.x >> 1), hh = Math.max(1, s.y >> 1);
+    const l = LEVELS[this.quality]; const full = Math.min(devicePixelRatio, l.ratio), part = this.size; // the screen itself stretches the last little bit for free
+    this.renderer.setPixelRatio(full * part); this.renderer.setSize(innerWidth, innerHeight, false);
+    const o = this.renderer.getDrawingBufferSize(new THREE.Vector2()), s = o.clone().multiplyScalar(this.scale).round(); this.height = s.y; const hw = Math.max(1, s.x >> 1), hh = Math.max(1, s.y >> 1);
     this.main.setSize(s.x, s.y); this.lit.setSize(s.x, s.y); this.sum.setSize(o.x, o.y); for (const p of this.past) p.setSize(o.x, o.y); this.taaMat.uniforms.uPx.value.set(1 / s.x, 1 / s.y); if (this.outW !== o.x || this.outH !== o.y) this.cut = true; this.outW = o.x; this.outH = o.y; this.aoRT.setSize(hw, hh); this.fogRT.setSize(hw, hh); this.mirror.setSize(Math.max(64, Math.round(s.x * l.mirror)), Math.max(64, Math.round(s.y * l.mirror)));
     this.bloom.setSize(hw, hh); /* (11) */ this.outMat.uniforms.uTexel.value.set(1 / o.x, 1 / o.y);
     this.mixMat.uniforms.uPx.value.set(1 / hw, 1 / hh); this.aoMat.uniforms.uPx.value.set(1 / s.x, 1 / s.y); this.outMat.uniforms.uAspect.value = innerWidth / innerHeight; this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
@@ -243,7 +243,7 @@ export class CityEngine {
     this.depthU.uInvProj.value.copy(cam.projectionMatrixInverse); this.camU.uView.value.copy(cam.matrixWorld); this.camU.uCam.value.copy(cam.position);
     this.aoMat.uniforms.uScale.value = cam.projectionMatrix.elements[5] * 0.5; this.aoMat.uniforms.uAspect.value = cam.aspect;
     this.pass(this.aoMat, this.aoRT); this.pass(this.fogMat, this.fogRT); this.pass(this.mixMat, this.lit);
-    const tu = this.taaMat.uniforms, from = this.past[this.turn], to = this.past[(this.turn ^= 1)]; tu.tWas.value = from.texture; tu.uKeep.value = this.cut ? 0 : 0.9; this.cut = false; tu.uBack.value.multiplyMatrices(this.lastView, cam.matrixWorld); this.pass(this.taaMat, to);
+    const tu = this.taaMat.uniforms, from = this.past[this.turn], to = this.past[(this.turn ^= 1)]; tu.tWas.value = from.texture; tu.uKeep.value = this.cut ? 0 : 0.9; this.cut = false; tu.uBack.value.multiplyMatrices(this.lastView, cam.matrixWorld); const own = this.shiny?.matrixWorld ?? this.lastCar; tu.uCarIn.value.copy(own).invert().multiply(cam.matrixWorld); tu.uCarBack.value.multiplyMatrices(this.lastView, this.lastCar).multiply(tu.uCarIn.value); this.lastCar.copy(own); this.pass(this.taaMat, to);
     cam.clearViewOffset(); this.lastView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.outMat.uniforms.tIn.value = this.sum.texture; this.copyMat.uniforms.tIn.value = to.texture; this.pass(this.copyMat, this.sum); this.bloom.render(r, this.sum, this.sum, 0, false);
     this.outMat.uniforms.uRush.value = this.rush; this.outMat.uniforms.uDrops.value = this.drops; cam.getWorldDirection(this.ahead); this.outMat.uniforms.uHeat.value.set(this.heat, 0.485 - (0.5 * this.ahead.y) / Math.max(0.1, Math.hypot(this.ahead.x, this.ahead.z)) / Math.tan((cam.fov * Math.PI) / 360)); this.outMat.uniforms.uFlow.value = this.flow; this.outMat.uniforms.uExp.value = exposure * (1 + this.flash); this.pass(this.outMat, null);
   }

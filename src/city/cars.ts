@@ -1,6 +1,6 @@
 // The detailed cars: paint, glass and lamps, dents that build up where the car is hit, and the everyday cars for traffic.
 // Models by several makers, listed in README.md, all CC BY 4.0. Packed by scripts/build-cars.ts.
-import { PAINTS } from "../../shared/garage.ts";
+import { looks, PAINTS } from "../../shared/garage.ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BOOST, BRAKE } from "../../shared/protocol.ts";
@@ -28,6 +28,15 @@ export function carShape(id: string) { let s = shapes.get(id); if (!s) { s = unp
 /** How each finish takes the light: metal flakes, roughness, and how much clear lacquer lies on top. */
 const FINISH = [[0.3, 0.42, 1], [0.75, 0.32, 1], [0.15, 0.62, 0.12]];
 
+/** Wheels anyone can fit, one metre across the rim, made to face +x. 1 has five double spokes, 2 a fine mesh. */
+const rims = new Map<number, THREE.BufferGeometry>();
+function rim(style: number) {
+  let g = rims.get(style); if (g) return g; const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.99, 0.99, 0.9, 40, 1, true).rotateZ(Math.PI / 2), new THREE.TorusGeometry(0.95, 0.045, 8, 40).rotateY(Math.PI / 2).translate(0.42, 0, 0), new THREE.CylinderGeometry(0.17, 0.2, 0.2, 16).rotateZ(-Math.PI / 2).translate(0.36, 0, 0)], n = style === 1 ? 10 : 22;
+  for (let i = 0; i < n; i++) { const a = style === 1 ? (Math.floor(i / 2) / 5) * Math.PI * 2 + (i % 2 ? 0.13 : -0.13) : (i / n) * Math.PI * 2, tilt = style === 1 ? (i % 2 ? 0.09 : -0.09) : i % 2 ? 0.5 : -0.5; parts.push(new THREE.BoxGeometry(style === 1 ? 0.13 : 0.08, 0.84, style === 1 ? 0.11 : 0.05).translate(0, 0.42, 0).rotateX(tilt).translate(0.34, 0.12, 0).rotateX(a)); }
+  g = mergeGeometries(parts.map((p) => { p.deleteAttribute("uv"); return p.index ? p.toNonIndexed() : p; })); rims.set(style, g); return g;
+}
+const RIM = [null, new THREE.Color(0x2a2d31), new THREE.Color(0xa87b36)];
+
 /** What the player's car reflects: the real street round it, painted by the engine one side at a time. */
 export const LIVE = { tLive: { value: null as THREE.Texture | null }, uLive: { value: 0 } };
 
@@ -52,17 +61,21 @@ export class CityCar extends THREE.Group {
   /** damage in each zone, 0 to 1 */
   dent = new Float32Array(8);
   private hull = new THREE.Group(); private body = new THREE.Group(); private wheels: THREE.Group[] = []; private own: THREE.Material[] = []; private flames: THREE.Mesh | null = null; private bar: THREE.Mesh[] = [];
-  private lightsU = { uHead: { value: new THREE.Vector2(1, 1) }, uBrake: { value: 0 } }; private shineU = { value: 1 }; private spin = 0; private roll = 0; private rollV = 0; private pitch = 0; private pitchV = 0; private speed = 0; private push = 0;
+  private stickU = { uSticker: { value: 0 }, uInk: { value: new THREE.Color() } }; private fitted: THREE.Object3D[] = []; private stock: THREE.Object3D[] = []; private fit = () => {}; private look = 0; private lightsU = { uHead: { value: new THREE.Vector2(1, 1) }, uBrake: { value: 0 } }; private shineU = { value: 1 }; private spin = 0; private roll = 0; private rollV = 0; private pitch = 0; private pitchV = 0; private speed = 0; private push = 0;
   private radius = 0.36;
   /** The body appears as soon as its file has loaded. */
   constructor(color: number, id: string, name = "", police = false) {
-    super(); const base = police ? new THREE.Color(0.82, 0.83, 0.85) : new THREE.Color(PAINTS[color % PAINTS.length][1]), sign = { tSign: { value: police ? plate("POLIS", 200) : null } }, u = { uDent: { value: this.dent }, uLacquer: this.shineU, ...this.lightsU, ...LIVE, ...sign };
+    super(); const base = police ? new THREE.Color(0.82, 0.83, 0.85) : new THREE.Color(PAINTS[color % PAINTS.length][1]), sign = { tSign: { value: police ? plate("POLIS", 200) : null } }, u = { uDent: { value: this.dent }, uLacquer: this.shineU, ...this.stickU, ...this.lightsU, ...LIVE, ...sign };
     const make = (role: string, m: THREE.MeshStandardMaterial, h: { color?: string; rough?: string; normal?: string; light?: string; vars?: string; vertVars?: string; vertex?: string } = {}) => { this.own.push(m); return lit(m, { ...h, key: `car-${role}`, uniforms: u, vars: `${DENT_VARS} uniform vec2 uHead; uniform float uBrake,uLive,uLacquer; uniform samplerCube tLive; ${h.vars ?? ""}`, vertVars: `${DENT_VARS} ${h.vertVars ?? ""}`, vertex: DENT + (h.vertex ?? "") }); };
     // the colour and finish of each small part travel with its points
     const TINT = { vertVars: "attribute vec4 aTint; attribute float aMetal; varying vec4 vTint; varying float vMetal;", vertex: "vTint=aTint; vMetal=aMetal;", vars: "varying vec4 vTint; varying float vMetal;", color: "diffuseColor.rgb=vTint.rgb*vTint.rgb;", rough: "roughnessFactor=max(.04,vTint.a);" };
     const paint = make(police ? "polis" : "paint", new THREE.MeshPhysicalMaterial({ color: base, metalness: police ? 0 : 0.35, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1 }), {
-      vars: police ? "uniform sampler2D tSign;" : "",
-      color: `${police ? "float side=step(.55,abs(vBody.x)), band=smoothstep(.46,.47,vBody.y)*smoothstep(.80,.79,vBody.y); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.012,.035,.2),band*side); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.55,.02),side*smoothstep(.43,.435,vBody.y)*smoothstep(.46,.455,vBody.y)); vec2 sg=vec2((sign(vBody.x)*-vBody.z-.15)/.9+.5,(vBody.y-.49)/.28); if(side>.5&&sg.x>.04&&sg.x<.96&&sg.y>.08&&sg.y<.92) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.85),smoothstep(.4,.7,texture2D(tSign,sg).g));" : ""}
+      vars: police ? "uniform sampler2D tSign;" : "uniform float uSticker; uniform vec3 uInk;",
+      color: `${police ? "float side=step(.55,abs(vBody.x)), band=smoothstep(.46,.47,vBody.y)*smoothstep(.80,.79,vBody.y); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.012,.035,.2),band*side); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.55,.02),side*smoothstep(.43,.435,vBody.y)*smoothstep(.46,.455,vBody.y)); vec2 sg=vec2((sign(vBody.x)*-vBody.z-.15)/.9+.5,(vBody.y-.49)/.28); if(side>.5&&sg.x>.04&&sg.x<.96&&sg.y>.08&&sg.y<.92) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.85),smoothstep(.4,.7,texture2D(tSign,sg).g));" : `if(uSticker>.5){ float ink=0.,ax=abs(vBody.x),e=.006;
+          if(uSticker<1.5) ink=smoothstep(.09-e,.09+e,ax)*smoothstep(.27+e,.27-e,ax);
+          else if(uSticker<2.5){ float s=vBody.z*.62+(vBody.y-.55)*1.9, k=fract(s*1.4); ink=step(.55,ax)*smoothstep(-1.5,-1.45,vBody.z)*smoothstep(1.2,1.15,vBody.z)*smoothstep(.34,.35,k)*smoothstep(.98,.97,k)*smoothstep(1.02,1.,vBody.y)*step(s,.55); }
+          else { float b=vBody.z*7.+sin(vBody.y*9.+vBody.z*3.)*.9+sin(vBody.x*6.)*1.1; float t=abs(fract(b*.5)-.5)*2.; ink=smoothstep(.62,.68,t+vnoise(vBody.zy*vec2(3.,6.))*.35-.12)*smoothstep(.9,.1,vBody.z); }
+          diffuseColor.rgb=mix(diffuseColor.rgb,uInk,ink); }`}
         // scratches down to the primer, then bare metal
         float sc=vnoise(vBody.xz*vec2(38.,7.)+vBody.y*31.)*.6+vnoise(vBody.zy*vec2(6.,60.))*.55; float worn=smoothstep(1.02-vHurt*.75,1.08-vHurt*.62,sc+vHurt*.25)*step(.02,vHurt); diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.16,.16,.17),vec3(.42,.43,.45),vnoise(vBody.xz*50.)),worn);
         // road dirt low down
@@ -88,8 +101,19 @@ export class CityCar extends THREE.Group {
       for (const [role, g] of parts) if (!role.startsWith("w_")) { const o = mesh(g, mats[role], this.body, role === "paint" || role === "glass"); if (role === "glass") o.renderOrder = 2; if (role === "lens") o.renderOrder = 3; }
       for (const [x, y, z, big, wide] of wheelAt) {
         const w = new THREE.Group(); w.position.set(x, y, z); w.rotation.order = "YXZ"; const inner = new THREE.Group(); if (x < 0) inner.rotation.y = Math.PI; inner.scale.set(wide, big, big); w.add(inner); this.wheels.push(w); this.add(w);
-        for (const role of ["w_tyre", "w_trim"]) mesh(parts.get(role)!, mats[role], inner, role === "w_tyre");
+        for (const role of ["w_tyre", "w_trim"]) { const o = mesh(parts.get(role)!, mats[role], inner, role === "w_tyre"); if (role === "w_trim") this.stock.push(o); }
       }
+      // wheels and spoiler of the driver's own choice, sized to fit this car
+      const T = parts.get("w_tyre")!.attributes.position; let rad = 9, wideAt = 0; for (let k = 0; k < T.count; k++) { rad = Math.min(rad, Math.hypot(T.getY(k), T.getZ(k))); wideAt = Math.max(wideAt, Math.abs(T.getX(k))); }
+      const P = parts.get("paint")!.attributes.position, end1 = -size[2] / 2; let deck = 0.6, edge = end1 + 0.3; for (let k = 0; k < P.count; k++) if (Math.abs(P.getX(k)) < 0.45 && P.getZ(k) < end1 + 0.42) { if (P.getY(k) > deck) deck = P.getY(k); edge = Math.min(edge, P.getZ(k)); }
+      const metal1 = lit(new THREE.MeshStandardMaterial({ metalness: 0.9, roughness: 0.28 }), { key: "rim" }), dark = lit(new THREE.MeshStandardMaterial({ color: 0x0d0e10, roughness: 0.45 }), { key: "wing" }); this.own.push(metal1, dark);
+      this.fit = () => {
+        for (const o of this.fitted) { o.removeFromParent(); if (o.userData.own) (o as THREE.Mesh).geometry.dispose(); } this.fitted = []; if (police) return; const l = looks(this.look); for (const o of this.stock) o.visible = !l.wheels;
+        if (l.wheels) { metal1.color.copy(RIM[l.wheels]!); for (const w of this.wheels) { const o = mesh(rim(l.wheels), metal1, w.children[0], false); o.scale.set(wideAt * 1.02, rad * 1.02, rad * 1.02); this.fitted.push(o); } }
+        const add = (g: THREE.BufferGeometry, m: THREE.Material) => { const o = mesh(g, m, this.body); o.userData.own = true; this.fitted.push(o); }, W = size[0] * 0.8, slab = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d, 10, 1, 1);
+        if (l.spoiler === 1) { const g = slab(W * 0.94, 0.05, 0.2), p = g.attributes.position; for (let k = 0; k < p.count; k++) { const u = Math.abs(p.getX(k)) / (W / 2); p.setY(k, p.getY(k) + (p.getZ(k) < 0 ? 0.055 : 0) - u * u * 0.05); p.setZ(k, p.getZ(k) + u * u * 0.09); } g.computeVertexNormals(); add(g.translate(0, deck + 0.012, edge + 0.14), paint); }
+        if (l.spoiler === 2) { const y = deck + 0.27, z = edge + 0.2, wing = slab(W, 0.028, 0.27).rotateX(-0.13).translate(0, y, z), sides = [-1, 1].map((s) => new THREE.BoxGeometry(0.018, 0.2, 0.34).translate((s * W) / 2, y - 0.03, z)), legs = [-1, 1].map((s) => new THREE.BoxGeometry(0.025, 0.3, 0.1).rotateX(0.18).translate(s * W * 0.27, y - 0.14, z + 0.02)); add(mergeGeometries([wing, ...sides, ...legs]), dark); }
+      }; this.fit();
       const label = police ? "WPK 9999" : (name || "SLIP").replace(/[^A-Za-z0-9 ]/g, "").toUpperCase().slice(0, 8) || "SLIP", tag = new THREE.MeshStandardMaterial({ map: plate(label), roughness: 0.4 }); lit(tag, { key: "plate", light: "outgoingLight+=diffuseColor.rgb*uNight*.35;" }); this.own.push(tag);
       plateAt.forEach(([y, z, tilt], i) => { const o = mesh(new THREE.BoxGeometry(0.46, 0.115, 0.012).rotateX(-tilt), tag, this.body, false); o.position.set(0, y, z); if (!i) o.rotation.y = Math.PI; });
       const end = -size[2] / 2; this.flames = mesh(mergeGeometries([0.42, -0.42].map((x) => new THREE.ConeGeometry(0.07, 0.9, 10, 1, true).rotateX(-Math.PI / 2).translate(x, 0.3, end - 0.42))), flame, this.hull, false); this.flames.visible = false;
@@ -97,7 +121,7 @@ export class CityCar extends THREE.Group {
     }).catch((e) => console.warn(e));
   }
   private gone = () => {}; private coat!: THREE.MeshPhysicalMaterial;
-  repaint(color: number) { const [metal, rough, lacquer] = FINISH[Math.floor(color / PAINTS.length) % FINISH.length]; this.coat.color.set(PAINTS[color % PAINTS.length][1]); this.coat.metalness = metal; this.coat.roughness = rough; this.coat.clearcoat = lacquer; this.shineU.value = lacquer; }
+  repaint(color: number) { this.look = color; const l = looks(color), c = PAINTS[l.paint][1], light = ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255) > 330; this.stickU.uSticker.value = l.sticker; this.stickU.uInk.value.set(light ? 0x0c0d0f : l.sticker === 3 ? 0x08080a : 0xe6e8ea); if (l.sticker === 3 && !light && l.paint > 7 && c < 0x303540) this.stickU.uInk.value.set(0x9c5a10); this.fit(); const [metal, rough, lacquer] = FINISH[Math.floor(color / PAINTS.length) % FINISH.length]; this.coat.color.set(PAINTS[color % PAINTS.length][1]); this.coat.metalness = metal; this.coat.roughness = rough; this.coat.clearcoat = lacquer; this.shineU.value = lacquer; }
   /** Adds a dent where something hit: x across the car, z along it, strength 0 to 1. */
   hit(x: number, z: number, strength: number) { ZONES.forEach(([a, b], i) => { const near = Math.max(0, 1 - Math.hypot(a - x, b - z) / 1.5); this.dent[i] = Math.min(1, this.dent[i] + strength * near); }); this.lamps(); }
   repair() { this.dent.fill(0); this.lamps(); }

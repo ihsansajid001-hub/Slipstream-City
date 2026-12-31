@@ -33,7 +33,7 @@ All their numbers are in `shared/cars.ts`, and `npm test` checks them.
 
 Your quickest lap is saved on your device and drives along as a ghost, one for each car in dry and in wet. About two races in five are rainy, with less grip.
 
-Gamepads and touch screens work too.
+Gamepads and touch screens work too. On a gamepad the triggers drive and brake, A is nitro, B drifts, Y starts a race, X changes camera, LB looks behind and Start pauses; the stick or D-pad moves through the menus.
 
 ## The city
 
@@ -63,7 +63,11 @@ The files in `public/cars` and the building fronts are made by `scripts/build-ca
 
 ### Races, police and levels
 
-Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted: you pay a fine and the car loses a tenth of its horsepower, up to 30%, until you drive through a repair shop. From heat two they block roads, and from heat four they lay spikes that burst your tyres. Nitro opens at driver level 3. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser.
+Gold rings mark nine races, each against faster cars. Drive into one and press E. Winning a race unlocks the next car, and so does a high enough driver level, which grows as you drive, race and escape. Race past a patrol above 95 km/h, or crash in front of one, and the police chase you: heat rises from one star to five, with more and faster cars. Get out of their sight to escape, or stop near them and you are busted: you pay a fine and the car loses a tenth of its horsepower, up to 30%, until you drive through a repair shop. Every chase is worth money, paid only if you get away: beat speed traps and road blocks and wreck police cars to raise it. Speed traps, road blocks and spikes are only on the streets during a chase. Road blocks start at heat two, a helicopter joins at heat three until it runs low on fuel, and spikes come at heat four. To lose them, leave the blue circle on the map or stop somewhere out of sight. Nitro opens at driver level 3. Prize money buys engine, tyre and boost upgrades, three stages each. Your progress is kept in your browser.
+
+Red rings are duels with the ten most wanted drivers, one at a time from number ten to number one. A rival accepts once you have won enough races. Violet rings are getaways: the police are already after you and you have to lose them before time runs out. The Most wanted screen shows your place and your records, and leads you to the next rival on the map.
+
+The garage also changes how a car looks: sixteen paints in three finishes, two extra sets of wheels, a lip or a track wing, and three kinds of stickers. Other players see them.
 
 With friends in the city, starting a race gives everyone 15 seconds to join with E; the server lines them up, counts the gates and decides who won. If nobody joins, you race computer drivers. Traffic is the same for everyone, and you see the police cars chasing other players.
 

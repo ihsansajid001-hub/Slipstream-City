@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { CITY_SPEED, FINISHES, GARAGE, PAINTS } from "../shared/garage.ts";
+import { CITY_SPEED, GARAGE, LOOKS } from "../shared/garage.ts";
 import { ground, spawn, touch } from "../shared/city.ts";
 import { copId, JOIN_MS, MAX_PLAYERS, SIREN, type CarState, type ClientMsg, type Phase, type RoomInfo, type ServerMsg, type SharedRace } from "../shared/protocol.ts";
 
@@ -34,7 +34,7 @@ export class CityRoom {
     let slot = 0; while (this.humans.some((d) => d.slot === slot)) slot++;
     const d: Driver = {
       id: this.nextId++, ws, name, slot, ...spawn(slot), y: 0, v: 0, st: 0, f: 0, budget: 10, heard: Date.now(), dents: 0, cops: [], passed: 0, told: 0,
-      color: Number.isInteger(color) && color! >= 0 && color! < PAINTS.length * FINISHES.length ? color! : 0, car: Number.isInteger(car) && car! in GARAGE ? car! : 0,
+      color: Number.isInteger(color) && color! >= 0 && color! < LOOKS ? color! : 0, car: Number.isInteger(car) && car! in GARAGE ? car! : 0,
     };
     this.humans.push(d);
     this.host ||= d.id;

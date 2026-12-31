@@ -58,12 +58,12 @@ function person(name: string, extra = {}) {
 }
 const until = async (what: string, ok: () => boolean) => { const end = Date.now() + 3000; while (!ok()) { if (Date.now() > end) throw new Error(`Timed out: ${what}`); await new Promise((r) => setTimeout(r, 20)); } };
 try {
-  const a = person("Ada", { car: 9, color: 3 }); await until("Ada is in", () => !!a.room); // the first one in is the host
+  const a = person("Ada", { car: 9, color: 827 }); await until("Ada is in", () => !!a.room); // the first one in is the host
   const b = person("Bo", { car: 2 }), race = person("Cy", { roam: undefined });
   await until("two share a city", () => a.room?.players.length === 2 && a.room.code === b.room?.code);
   assert.ok(race.room === null || race.room.code !== a.room!.code, "racing and roaming are kept apart");
   const ada = b.room!.players.find((p) => p.id === a.id)!;
-  assert.deepEqual([ada.car, ada.color], [9, 3], "others see the car that was picked");
+  assert.deepEqual([ada.car, ada.color], [9, 827], "others see the car, wheels, wing and stickers that were picked");
   const s = spawn(0), send = (x: number, z: number) => a.ws.send(JSON.stringify({ t: "s", x, z, h: 0, v: 5, st: 0, f: 0 }));
   const mx = s.x + Math.sin(s.h) * 3, mz = s.z + Math.cos(s.h) * 3;
   send(mx, mz); await until("the move is shared", () => Math.abs((b.seen.get(a.id)?.[2] ?? 0) - mz) < 0.1 && Math.abs((b.seen.get(a.id)?.[1] ?? 0) - mx) < 0.1); assert.equal(a.fixes, 0);

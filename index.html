@@ -23,6 +23,7 @@
     <ul class="menu">
       <li><button id="play" type="button"><b>Drive</b><small>Free roam, races and police in Kuala Lumpur</small></button></li>
       <li><button id="garage-open" type="button"><b>Garage</b><small>Choose your car, paint and upgrades</small></button></li>
+      <li><button class="wanted-open" type="button"><b>Most wanted</b><small>Beat ten rivals to the top of the list</small></button></li>
       <li><button id="create" type="button"><b>Private city</b><small>Get a link and drive with friends only</small></button></li>
       <li><button id="coast" type="button"><b>Coast race</b><small>Three laps of the coast road, up to eight drivers</small></button></li>
       <li><button class="settings-open" type="button"><b>Settings</b><small>Graphics, sound and controls</small></button></li>
@@ -36,16 +37,23 @@
   </nav>
 
   <section id="garage" class="screen" aria-label="Garage">
-    <ol id="steps"><li><button type="button" data-step="0">Car</button></li><li><button type="button" data-step="1">Paint</button></li><li><button type="button" data-step="2">Upgrades</button></li></ol>
+    <ol id="steps"><li><button type="button" data-step="0">Car</button></li><li><button type="button" data-step="1">Look</button></li><li><button type="button" data-step="2">Upgrades</button></li></ol>
     <div id="sheet">
       <p id="car-class"></p><h2 id="car-name"></h2><p id="car-note"></p>
       <dl id="stats"></dl>
       <p id="lock"></p>
     </div>
-    <div id="paint"><div id="swatches" role="radiogroup" aria-label="Colour"></div><div id="finish" role="radiogroup" aria-label="Finish"></div></div>
+    <div id="paint"><div id="swatches" role="radiogroup" aria-label="Colour"></div><div id="finish" class="picks" role="radiogroup" aria-label="Finish"></div><div id="wheels" class="picks" role="radiogroup" aria-label="Wheels"></div><div id="spoiler" class="picks" role="radiogroup" aria-label="Spoiler"></div><div id="sticker" class="picks" role="radiogroup" aria-label="Stickers"></div></div>
     <div id="tune"></div>
     <div id="strip"><button id="prev" type="button" aria-label="Previous car">‹</button><ul id="cars"></ul><button id="next" type="button" aria-label="Next car">›</button></div>
     <footer><button class="back" type="button">Back</button><span id="purse"></span><button id="onward" class="main" type="button"></button></footer>
+  </section>
+
+  <section id="wanted" class="screen" aria-label="Most wanted">
+    <h2>Most wanted</h2>
+    <ol id="list"></ol>
+    <dl id="best"></dl>
+    <footer><button class="back" type="button">Back</button></footer>
   </section>
 
   <section id="settings" class="screen" aria-label="Settings">
@@ -56,9 +64,10 @@
     <h3>Controls</h3>
     <dl class="keys">
       <div><dt>W A S D or arrows</dt><dd>Drive</dd></div><div><dt>Space</dt><dd>Drift</dd></div><div><dt>Shift</dt><dd>Nitro</dd></div>
-      <div><dt>E</dt><dd>Start or join a race</dd></div><div><dt>C</dt><dd>Change camera</dd></div><div><dt>Q</dt><dd>Look behind</dd></div><div><dt>H</dt><dd>Horn</dd></div>
+      <div><dt>E</dt><dd>Start a race, duel or getaway</dd></div><div><dt>C</dt><dd>Change camera</dd></div><div><dt>Q</dt><dd>Look behind</dd></div><div><dt>H</dt><dd>Horn</dd></div>
       <div><dt>T</dt><dd>Move the clock on three hours</dd></div><div><dt>R</dt><dd>Back to the start</dd></div><div><dt>Esc</dt><dd>Pause</dd></div>
     </dl>
+    <p class="hint">Controller: right trigger drives, left trigger brakes, A is nitro, B drifts, Y starts a race, X changes camera, LB looks behind.</p>
     <footer><button class="back" type="button">Back</button></footer>
   </section>
 
@@ -66,6 +75,7 @@
     <h2>Paused</h2>
     <ul class="menu">
       <li><button id="resume" type="button"><b>Resume</b></button></li>
+      <li><button class="wanted-open" type="button"><b>Most wanted</b><small>Your next rival and your records</small></button></li>
       <li><button id="copy" type="button"><b>Invite friends</b><small>Copy the link to this city</small></button></li>
       <li><button id="restart" type="button"><b>Back to the start</b></button></li>
       <li><button class="settings-open" type="button"><b>Settings</b></button></li>

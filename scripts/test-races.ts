@@ -1,7 +1,7 @@
 // Drives every race with a computer driver, unlocks cars, and runs a police chase, all without a screen.
 import assert from "node:assert/strict";
 const store = new Map<string, string>(); Object.defineProperty(globalThis, "localStorage", { value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) }, configurable: true });
-const t0 = performance.now(); const { races } = await import("../src/city/life.ts"), { Pilot, line } = await import("../src/city/pilot.ts"), { GARAGE } = await import("../shared/garage.ts"), { career, LEVELS, xpFor } = await import("../src/city/career.ts"), { closest, route, around, nodes } = await import("../shared/nav.ts");
+const t0 = performance.now(); const { races, duels, getaways, WANTED, nextRival, accepts, spots } = await import("../src/city/life.ts"), { Pilot, line } = await import("../src/city/pilot.ts"), { GARAGE } = await import("../shared/garage.ts"), { career, LEVELS, xpFor } = await import("../src/city/career.ts"), { closest, route, around, nodes } = await import("../shared/nav.ts");
 
 assert.equal(races.length, 9, "nine races");console.log("planned in", Math.round(performance.now() - t0), "ms");
 let last = 0; const log: string[] = [];
@@ -13,11 +13,20 @@ for (const r of races) {
   });
   log.push(`${r.name} ${r.laps} ${times.join(" / ")}`); last = r.id;
 }
-assert.equal(last, 8); console.log(log.join("\n"));
+assert.equal(last, 8);
+// each rival drives their own duel in their own car
+assert.equal(duels.length, 10, "ten duels"); assert.equal(getaways.length, 3, "three getaways"); assert.equal(new Set(spots.map((s) => s.id)).size, spots.length);
+const { tuned: fit, looks, pack, LOOKS } = await import("../shared/garage.ts"); for (let c = 0; c < LOOKS; c++) assert.equal(pack(looks(c)), c);
+for (const d of duels) {
+  const w = WANTED[d.tier], p = new Pilot(fit(w.car, w.tune)); assert.ok(w.color < LOOKS); p.car.set(d.x, d.z, d.h); p.follow(d.line, 1); let t = 0; while (p.line!.length - p.s > 14 && t < 400) { p.drive(1 / 60, [], { push: 0.92 + d.tier * 0.012 }); t += 1 / 60; }
+  assert.ok(t < 400, `${d.name} never finished (${p.s | 0} of ${d.line.length | 0} m, at ${p.car.x | 0},${p.car.z | 0})`); log.push(`${d.name} ${d.laps} ${t.toFixed(0)} s`);
+}
+console.log(log.join("\n"));
+assert.equal(nextRival(), 0); assert.ok(!accepts(0), "nobody races an unknown driver");
 
 assert.ok(career.open(0) && !career.open(1) && !career.open(9), "only the first car is open at the start");
 const won = career.earn(300, 0); assert.ok(career.open(1) && !career.open(2) && won.cars.length === 1, "winning a race opens the next car");
-career.earn(xpFor(LEVELS[9])); assert.ok(career.open(9), "the top level opens every car"); assert.ok(JSON.parse(store.get("career")!).wins.includes(0), "progress is saved");
+assert.ok(accepts(0) && !accepts(1), "one win earns a duel with number ten"); assert.ok(career.record("trap", 150) && !career.record("trap", 120)); career.earn(xpFor(LEVELS[9])); assert.ok(career.open(9), "the top level opens every car"); assert.ok(JSON.parse(store.get("career")!).wins.includes(0), "progress is saved");
 
 const cash = career.cash; assert.ok(!career.buy(0, 0) || cash > 0, "no money, no upgrade"); career.cash = 1e6; for (let i = 0; i < 10; i++) for (const k of [0, 1, 2]) while (career.buy(i, k)); const { tuned } = await import("../shared/garage.ts"), { CITY_SPEED } = await import("../shared/garage.ts");
 for (let i = 0; i < 10; i++) { const a = GARAGE[i], b = tuned(i, career.tunes[i]); assert.ok(b.hp > a.hp && b.t100 < a.t100 && b.grip > a.grip && b.tank === 1.9 && b.top / 3.6 < CITY_SPEED, `${a.name} gets better with upgrades`); assert.equal(career.price(i, 0), 0); }

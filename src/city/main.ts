@@ -3,8 +3,9 @@ import "@fontsource/saira-condensed/700.css";
 import "@fontsource/saira-condensed/800.css";
 import "./city.css";
 import * as THREE from "three";
-import { FINISHES, GARAGE, garageAt, NITRO_LEVEL, paintHex, paintMark, PAINTS, tuned } from "../../shared/garage.ts";
+import { FINISHES, GARAGE, garageAt, LOOKS, looks, NITRO_LEVEL, pack, paintHex, paintMark, PAINTS, SPOILERS, STICKERS, tuned, WHEELS } from "../../shared/garage.ts";
 import { ground, repairAt, repairs, roadAt, spawn, touch } from "../../shared/city.ts";
+import { closest, route } from "../../shared/nav.ts";
 import { hourAt, monthAt, MONTHS, steady, WEATHERS, weatherAt } from "../../shared/clock.ts";
 import { BOOST, BRAKE, copOwner, DRIFT, SIREN, type PlayerInfo, type RoomInfo } from "../../shared/protocol.ts";
 import { Sound } from "../audio.ts";
@@ -13,14 +14,14 @@ import type { Quality } from "../gfx/engine.ts";
 import { shared } from "../gfx/patch.ts";
 import { Debris, Skids } from "../gfx/wreck.ts";
 import type { Solid } from "../bodies.ts";
-import { honking, lookingBehind, readControls, touch as touchScreen } from "../input.ts";
+import { honking, lookingBehind, padKeys, readControls, rumble, touch as touchScreen } from "../input.ts";
 import { Net } from "../net.ts";
 import { career, LEVELS } from "./career.ts";
 import { CityCar } from "./cars.ts";
 import { Crowd } from "./crowd.ts";
 import { CityEngine } from "./engine.ts";
 import { drawMap, gearbox } from "./hud.ts";
-import { Life, races } from "./life.ts";
+import { accepts, duels, Life, nextRival, races, shown, spots, WANTED, type Race, type Spot } from "./life.ts";
 import { setTime, U } from "./light.ts";
 import { TrafficLights } from "./lights3d.ts";
 import { Rain, Smoke } from "./weather.ts";
@@ -43,13 +44,13 @@ let room = new URLSearchParams(location.search).get("room")?.toUpperCase();
 
 // ---------- menus ----------
 const inCity = () => !!me && !!net.room; let from = "home";
-function show(s: string) { if (s === screenName) return; screenName = s; document.body.dataset.screen = s; if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); if (s === "garage") drawGarage(); if (s === "home") drawDriver(); if (matchMedia("(hover: hover)").matches || s !== "home") ({ home: $("play"), pause: $("resume"), garage: $("onward") } as Record<string, HTMLElement>)[s]?.focus({ preventScroll: true }); }
+function show(s: string) { if (s === screenName) return; screenName = s; document.body.dataset.screen = s; if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); if (s === "garage") drawGarage(); if (s === "home") drawDriver(); if (s === "wanted") drawWanted(); if (matchMedia("(hover: hover)").matches || s !== "home") ({ home: $("play"), pause: $("resume"), garage: $("onward") } as Record<string, HTMLElement>)[s]?.focus({ preventScroll: true }); }
 const nameInput = $<HTMLInputElement>("name"); nameInput.value = localStorage.getItem("name") ?? "";
 const invited = () => { text($("play").querySelector("b")!, room ? "Join your friend" : "Drive"); text($("play").querySelector("small")!, room ? `City ${room} is waiting for you` : "Free roam, races and police in Kuala Lumpur"); }; invited();
-let color = Number(localStorage.getItem("color") ?? 0); if (!Number.isInteger(color) || color < 0 || color >= PAINTS.length * FINISHES.length) color = 0;
+let color = Number(localStorage.getItem("color") ?? 0); if (!Number.isInteger(color) || color < 0 || color >= LOOKS) color = 0;
 let kind = Number(localStorage.getItem("cityCar") ?? 0); if (!(kind in GARAGE) || !career.open(kind)) kind = 0;
 const make = (tag: string, cls = "", inside = "") => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = inside; return e; };
-function drawDriver() { text($("d-level"), String(career.level)); text($("d-cash"), `RM ${Math.round(career.cash)}`); text($("d-wins"), `${career.wins.size} of ${races.length}`); $("d-part").style.width = `${career.part * 100}%`; }
+function drawDriver() { text($("d-level"), String(career.level)); text($("d-cash"), `RM ${Math.round(career.cash)}`); text($("d-wins"), `${career.races} of ${races.length}`); $("d-part").style.width = `${career.part * 100}%`; }
 
 // the garage: first the car, then its paint, then its upgrades. `look1` is the car on show, which may still be locked
 let step = 0, look1 = kind, stage: CityCar | null = null, stageId = -1, orbit = 0, tilt = 0, dragging = 0;
@@ -58,32 +59,43 @@ const go = (n: number) => { if (n > 0 && !career.open(look1)) return; step = n; 
 $("cars").append(...GARAGE.map((c, i) => { const li = make("li"), b = make("button", "", c.name) as HTMLButtonElement; b.type = "button"; b.append(make("small")); b.addEventListener("click", () => pick(i)); li.append(b); return li; }));
 function pick(i: number) { look1 = (i + GARAGE.length) % GARAGE.length; if (career.open(look1)) { kind = look1; localStorage.setItem("cityCar", String(kind)); } sound.tick(); drawGarage(); }
 $("prev").addEventListener("click", () => pick(look1 - 1)); $("next").addEventListener("click", () => pick(look1 + 1));
-const choose = (box: HTMLElement, names: string[], value: () => number, set: (i: number) => void, paint = false) => box.append(...names.map((n, i) => { const b = make("button", "", paint ? "" : n) as HTMLButtonElement; b.type = "button"; b.setAttribute("role", "radio"); b.title = n; if (paint) { b.setAttribute("aria-label", n); b.style.setProperty("--c", paintHex(i)); } b.addEventListener("click", () => { set(i); localStorage.setItem("color", String(color)); stage?.repaint(color); sound.tick(); drawGarage(); }); void value; return b; }));
-choose($("swatches"), PAINTS.map((p) => p[0]), () => color % 16, (i) => { color = Math.floor(color / 16) * 16 + i; }, true); choose($("finish"), FINISHES, () => color >> 4, (i) => { color = i * 16 + (color % 16); });
+const choose = (box: HTMLElement, names: string[], part: keyof ReturnType<typeof looks>, paint = false) => box.append(...names.map((n, i) => { const b = make("button", "", paint ? "" : n) as HTMLButtonElement; b.type = "button"; b.setAttribute("role", "radio"); b.title = n; if (paint) { b.setAttribute("aria-label", n); b.style.setProperty("--c", paintHex(i)); } b.addEventListener("click", () => { color = pack({ ...looks(color), [part]: i }); localStorage.setItem("color", String(color)); stage?.repaint(color); sound.tick(); drawGarage(); }); return b; }));
+choose($("swatches"), PAINTS.map((p) => p[0]), "paint", true); choose($("finish"), FINISHES, "finish"); choose($("wheels"), WHEELS, "wheels"); choose($("spoiler"), SPOILERS, "spoiler"); choose($("sticker"), STICKERS, "sticker");
 /** Three upgrades for the chosen car, paid for with prize money, and nitro, which comes with the driver's level. */
 const PARTS = [["Engine", "More horsepower and top speed"], ["Tyres", "More grip in every corner"], ["Nitro tank", "Nitro lasts longer"]];
 $("tune").append(...PARTS.map(([name, what], k) => { const b = make("button") as HTMLButtonElement; b.type = "button"; const bar = make("em"); bar.append(make("i"), make("i"), make("i")); b.append(make("b", "", name), make("small", "", what), bar, make("small")); b.addEventListener("click", () => { if (career.buy(kind, k)) { sound.whoosh(); drawGarage(); b.focus(); } }); return b; }));
 function drawGarage() {
   const c = GARAGE[look1], open = career.open(look1), t = tuned(look1, career.tunes[look1]), lost = career.lost[look1], g = $("garage"); g.dataset.step = String(step); STEPS.forEach((b, i) => { b.toggleAttribute("aria-current", i === step); b.disabled = i > 0 && !open; });
-  text($("car-class"), `${{ front: "Front", rear: "Rear", all: "All" }[c.drive]}-wheel drive, ${c.mass} kg`); text($("car-name"), c.name); text($("car-note"), step === 1 ? `${PAINTS[color % 16][0]}, ${FINISHES[color >> 4].toLowerCase()}` : c.note);
+  text($("car-class"), `${{ front: "Front", rear: "Rear", all: "All" }[c.drive]}-wheel drive, ${c.mass} kg`); text($("car-name"), c.name); text($("car-note"), step === 1 ? `${PAINTS[color % 16][0]}, ${FINISHES[looks(color).finish].toLowerCase()}` : c.note);
   $("stats").replaceChildren(...([["Horsepower", `${Math.round(t.hp * (1 - lost))} HP`, (t.hp * (1 - lost)) / 1275], ["Top speed", `${Math.round(t.top)} km/h`, (t.top - 120) / 220], ["0 to 100 km/h", `${t.t100.toFixed(1)} s`, 2 / t.t100], ["Handling", `${t.grip.toFixed(2)} g`, (t.grip - 1.9) / 1.6]] as [string, string, number][]).map(([n, v, f]) => { const d = make("div"), b = make("i", "bar"), s = make("s"); s.style.width = `${Math.min(100, Math.max(4, f * 100))}%`; b.append(s); d.append(make("dt", "", n), make("dd", "", v), b); return d; }));
   text($("lock"), open ? (lost ? `The police took ${Math.round(lost * 100)}% of this car's horsepower. Drive through a repair shop to get it back.` : "") : `Locked. Reach driver level ${LEVELS[look1]} or win ${races[look1 - 1]?.name ?? "a race"}.`);
   [...$("cars").children].forEach((li, i) => { const b = li.firstElementChild!; b.toggleAttribute("aria-current", i === look1); b.classList.toggle("shut", !career.open(i)); text(b.lastElementChild!, career.open(i) ? `${tuned(i, career.tunes[i]).hp} HP` : `Level ${LEVELS[i]}`); if (i === look1) li.scrollIntoView({ block: "nearest", inline: "center" }); });
-  [...$("swatches").children].forEach((b, i) => b.setAttribute("aria-checked", String(i === color % 16))); [...$("finish").children].forEach((b, i) => b.setAttribute("aria-checked", String(i === color >> 4)));
+  [...$("swatches").children].forEach((b, i) => b.setAttribute("aria-checked", String(i === color % 16))); for (const k of ["finish", "wheels", "spoiler", "sticker"] as const) [...$(k).children].forEach((b, i) => b.setAttribute("aria-checked", String(i === looks(color)[k])));
   [...$("tune").children].forEach((e, k) => { const b = e as HTMLButtonElement, p = career.price(kind, k), l = career.tunes[kind][k]; [...b.querySelector("em")!.children].forEach((d, i) => d.classList.toggle("on", i < l)); text(b.lastElementChild!, k === 2 && !career.nitro ? `Opens at level ${NITRO_LEVEL}` : p ? `RM ${p}` : "Fully upgraded"); b.disabled = !p || p > career.cash || (k === 2 && !career.nitro); });
   text($("purse"), `Level ${career.level}   RM ${Math.round(career.cash)}`); const on = $<HTMLButtonElement>("onward"); on.disabled = !open; text(on, open ? ["Choose paint", "Upgrades", "Drive"][step] : "Locked");
   if (stageId !== look1) { stageId = look1; const was = stage; stage = new CityCar(color, c.id, nameInput.value.trim()); engine.scene.add(stage); setTimeout(() => was?.dispose(), 90); }
 }
 $("onward").addEventListener("click", () => (step < 2 ? go(step + 1) : join(false)));
 for (const b of document.querySelectorAll(".back")) b.addEventListener("click", back);
-function back() { sound.tick(); if (screenName === "garage") { if (step) go(step - 1); else { look1 = kind; drawGarage(); show("home"); } } else if (screenName === "settings") show(from); else if (screenName === "pause") show("race"); }
+function back() { sound.tick(); if (screenName === "garage") { if (step) go(step - 1); else { look1 = kind; drawGarage(); show("home"); } } else if (screenName === "settings" || screenName === "wanted") show(from); else if (screenName === "pause") show("race"); }
 for (const b of document.querySelectorAll(".settings-open")) b.addEventListener("click", () => { from = screenName; show("settings"); });
+for (const b of document.querySelectorAll(".wanted-open")) b.addEventListener("click", () => { sound.tick(); from = screenName; show("wanted"); });
+/** Where the driver wants to go, and the way there for the map. */
+let goal: Spot | null = null, way: { x: number[]; z: number[] } | null = null, wayAt = 0;
+function guide(t: number) {
+  if (!goal || life.race || life.getaway) { way = null; return; } if (Math.hypot(goal.x - car.x, goal.z - car.z) < 9) { goal = null; way = null; return; } if (t < wayAt) return; wayAt = t + 2500;
+  const w = route(closest(car.x, car.z, car.y), closest(goal.x, goal.z)); way = w ? { x: w.map((q) => q[0]), z: w.map((q) => q[1]) } : null;
+}
+function drawWanted() {
+  const next = nextRival(); $("list").replaceChildren(...WANTED.map((_, n) => { const k = 9 - n, w = WANTED[k], beaten = career.wins.has(20 + k), on = accepts(k), li = make("li"), b = make("button", beaten ? "beaten" : k === next ? "next" : "") as HTMLButtonElement, box = make("span"); b.type = "button"; b.disabled = !on && !beaten; box.append(make("b", "", w.name), make("small", "", `${GARAGE[w.car].name}. ${w.about}`)); b.append(make("i", "", String(10 - k)), box, make("em", "", beaten ? "Beaten" : on ? "Find them" : k === next ? `Win ${Math.min(8, k + 1)} race${k ? "s" : ""}` : "Locked")); b.addEventListener("click", () => { goal = duels.find((d) => d.tier === k) ?? null; wayAt = 0; sound.tick(); if (inCity()) show("race"); else join(false); }); li.append(b); return li; }));
+  const m = career.best, clock1 = `${Math.floor(m.chase / 60)} min ${m.chase % 60} s`; $("best").replaceChildren(...[["Your place", next < 0 ? "Number 1" : next ? `Number ${11 - next}` : "Not on the list yet"], ["Fastest speed trap", m.trap ? `${m.trap} km/h` : "None yet"], ["Longest escape", m.chase ? clock1 : "None yet"], ["Best pay from a chase", m.bounty ? `RM ${m.bounty}` : "None yet"]].map(([a, b]) => { const d = make("div"); d.append(make("dt", "", a), make("dd", "", b)); return d; }));
+}
 $("enter").addEventListener("click", () => { sound.start(); sound.tick(); show("home"); }); $("garage-open").addEventListener("click", () => { step = 0; show("garage"); }); $("coast").addEventListener("click", () => { location.href = "/race.html"; });
 $("resume").addEventListener("click", () => show("race")); $("menu-open").addEventListener("click", () => show("pause")); $("restart").addEventListener("click", () => { life.reset(); net.send({ t: "home" }); show("race"); });
 canvas.addEventListener("pointerdown", (e) => { if (screenName === "garage") { dragging = e.clientX; canvas.setPointerCapture(e.pointerId); } }); canvas.addEventListener("pointermove", (e) => { if (!dragging) return; orbit -= (e.clientX - dragging) * 0.008; tilt = Math.max(-0.4, Math.min(1.6, tilt + e.movementY * 0.008)); dragging = e.clientX; }); for (const k of ["pointerup", "pointercancel"]) canvas.addEventListener(k, () => { dragging = 0; });
 const busy = (on: boolean) => { for (const id of ["play", "create", "onward"]) $<HTMLButtonElement>(id).disabled = on; };
 function join(create: boolean) { localStorage.setItem("name", nameInput.value.trim()); text($("notice"), ""); sound.start(); busy(true); net.connect(nameInput.value, { color, car: kind, roam: true, create, ...(room && !create ? { room } : {}) }); }
-function toMenu(message = "") { life.reset(); sound.siren(0); $("go").hidden = true; net.leave(); history.replaceState(null, "", location.pathname); me = undefined; placed = inRoom = false; room = undefined; document.body.classList.remove("film"); document.body.dataset.chase = ""; invited(); busy(false); text($("notice"), message); for (const m of models.values()) m.dispose(); models.clear(); clearTags(); show("home"); }
+function toMenu(message = "") { life.reset(); sound.siren(0); sound.blades(0); $("go").hidden = true; net.leave(); history.replaceState(null, "", location.pathname); me = undefined; placed = inRoom = false; room = undefined; document.body.classList.remove("film"); document.body.dataset.chase = ""; invited(); busy(false); text($("notice"), message); for (const m of models.values()) m.dispose(); models.clear(); clearTags(); show("home"); }
 $("play").addEventListener("click", () => join(false)); $("create").addEventListener("click", () => join(true)); $("leave").addEventListener("click", () => toMenu());
 $("copy").addEventListener("click", async () => { const link = `${location.origin}/?room=${net.room?.code}`, small = $("copy").querySelector("small")!; try { await navigator.clipboard.writeText(link); text(small, "Link copied. Send it to a friend"); } catch { prompt("Copy this invite link", link); } setTimeout(() => text(small, "Copy the link to this city"), 2600); });
 const muteLabel = () => text($("mute"), { all: "Music and effects", effects: "Effects only", off: "Off" }[sound.mode]);
@@ -138,22 +150,32 @@ $("go").addEventListener("click", () => { raceKey(); $("go").blur(); });
 life.onGate = (g) => net.send({ t: "gate", g }); life.where = (id) => net.remote(id);
 /** A race somebody else is setting up right now. */
 const invite = () => { const r = net.room?.race; return r && !life.race && r.startAt - net.now() > 900 && !r.racers.some((p) => p.id === net.id) ? r : null; };
-/** Joins a race that is being set up, or starts the one at this ring: with the others in the city, or against the computer. */
+/** Joins a race that is being set up, or starts what this ring stands for: with the others in the city, or against the computer. */
 function raceKey() {
-  if (life.race) return; const r = life.near;
-  if (invite()) net.send({ t: "enter" }); else if (r && !life.heat && !net.room?.race && (net.room?.players.length ?? 1) > 1) net.send({ t: "race", id: r.id, gates: r.gates.length }); else life.startRace(car);
+  if (life.race || life.getaway) return; const r = life.near;
+  if (invite()) net.send({ t: "enter" }); else if (r?.kind === "race" && !life.heat && !net.room?.race && (net.room?.players.length ?? 1) > 1) net.send({ t: "race", id: r.id, gates: (r as Race).gates.length }); else life.begin2(car, camLook);
+}
+/** A controller moves through the menus: to the nearest button that way. */
+function padMenu() {
+  for (const k of padKeys()) {
+    if (screenName === "race") { if (k === "menu") show("pause"); else if (k === "race") raceKey(); else if (k === "camera") { view = (view + 1) % 3; localStorage.setItem("view", String(view)); snap = true; call(VIEWS[view], 900); } continue; }
+    if (screenName === "title") { if (k === "ok" || k === "menu") $("enter").click(); continue; } const box = document.getElementById(screenName); if (!box) continue; if (k === "back" || (k === "menu" && screenName === "pause")) { back(); continue; }
+    const list = [...box.querySelectorAll<HTMLElement>("button, select, input")].filter((e) => !(e as HTMLButtonElement).disabled && e.offsetParent), at = list.find((e) => e === document.activeElement); if (!at) { list[0]?.focus(); continue; }
+    if (k === "ok") { if (at instanceof HTMLSelectElement) { at.selectedIndex = (at.selectedIndex + 1) % at.options.length; at.dispatchEvent(new Event("change")); at.focus(); } else at.click(); continue; }
+    const p = at.getBoundingClientRect(), dx = k === "left" ? -1 : k === "right" ? 1 : 0, dy = k === "up" ? -1 : k === "down" ? 1 : 0; let best: HTMLElement | null = null, least = Infinity; for (const e of list) { const q = e.getBoundingClientRect(), x = q.x + q.width / 2 - p.x - p.width / 2, y = q.y + q.height / 2 - p.y - p.height / 2, on = x * dx + y * dy, off = Math.abs(x * dy) + Math.abs(y * dx); if (e !== at && on > 4 && on + off * 2.5 < least) { least = on + off * 2.5; best = e; } } best?.focus();
+  }
 }
 const clockText = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 const cells = Array.from({ length: 14 }, () => make("i")); $("nitro").append(...cells, make("span", "", `Nitro at level ${NITRO_LEVEL}`));
 life.busted = () => { if (!me) return; const lost = career.bust(me.car); car.weak = lost; life.notices.push({ text: `${Math.round(car.spec.mass && tuned(me.car, career.tunes[me.car]).hp * 0.1)} HP taken. ${Math.round(lost * 100)}% down until repaired`, ms: 3800 }); };
 /** Level, race, police, nitro and horsepower on the screen. */
 function drawLife() {
-  const r = life.race, body = document.body.dataset, wait = life.waiting && life.count > 3.6 && life.shared;
-  text($("h-a"), r ? (wait ? String(life.racers) : `${life.place}/${life.racers}`) : `Level ${career.level}`); text($("where"), r ? r.name : me!.name); text($("h-b"), r ? (wait ? `${life.racers === 1 ? "driver" : "drivers"} ready, starts in ${Math.ceil(life.count)} s` : `${clockText(life.clock)}   Gate ${Math.min(life.gate + 1, r.gates.length)} of ${r.gates.length}`) : `RM ${Math.round(career.cash)}`); $("h-part").style.width = `${(r ? life.gate / r.gates.length : career.part) * 100}%`;
-  const away = life.heat > 0 && life.marks2().search; body.chase = life.heat ? (away ? "away" : "on") : ""; if (life.heat) { const c = $("chase"); text(c.children[0], life.caught > 0.02 ? "Being arrested" : away ? "Losing them" : "Pursuit"); text(c.children[1], life.caught > 0.02 ? "Keep moving" : away ? "Leave the blue circle or stay hidden" : `Heat ${life.heat} of 5`); (c.querySelector("s") as HTMLElement).style.width = `${(life.caught > 0.02 ? life.caught : away ? life.away : life.heat / 5) * 100}%`; [...$("heat").children].forEach((i, k) => i.classList.toggle("on", k < life.heat)); }
+  const r = life.race, run = life.getaway, body = document.body.dataset, wait = life.waiting && life.count > 3.6 && life.shared;
+  text($("h-a"), run ? clockText(Math.max(0, run.left)) : r ? (wait ? String(life.racers) : `${life.place}/${life.racers}`) : `Level ${career.level}`); text($("where"), run ? run.g.name : r ? r.name : me!.name); text($("h-b"), run ? "Lose the police before time runs out" : r ? (wait ? `${life.racers === 1 ? "driver" : "drivers"} ready, starts in ${Math.ceil(life.count)} s` : `${clockText(life.clock)}   Gate ${Math.min(life.gate + 1, r.gates.length)} of ${r.gates.length}`) : `RM ${Math.round(career.cash)}`); $("h-part").style.width = `${(run ? run.left / run.g.time : r ? life.gate / r.gates.length : career.part) * 100}%`;
+  const away = life.heat > 0 && life.marks2().search; body.chase = life.heat ? (away ? "away" : "on") : ""; if (life.heat) { const c = $("chase"); text(c.children[0], life.caught > 0.02 ? "Being arrested" : away ? "Losing them" : "Pursuit"); text(c.children[1], life.caught > 0.02 ? "Keep moving" : away ? "Leave the blue circle, or stop out of sight" : `Heat ${life.heat} of 5, worth RM ${Math.round((life.bounty + 50 + life.heat * 90) / 10) * 10}`); (c.querySelector("s") as HTMLElement).style.width = `${(life.caught > 0.02 ? life.caught : away ? life.away : life.heat / 5) * 100}%`; [...$("heat").children].forEach((i, k) => i.classList.toggle("on", k < life.heat)); }
   const v = Math.abs(car.vf); text($("kmh"), String(Math.round(v * 3.6))); text($("gear"), gearbox(car.vf).gear); $("nitro").classList.toggle("locked", !career.nitro); cells.forEach((c, i) => c.classList.toggle("on", i < Math.round(car.boost * 14)));
   const full = car.spec as unknown as { hp: number }, hp = Math.round(full.hp * (1 - car.weak) * (1 - 0.4 * car.harm)); text($("hp"), hp < full.hp ? `${hp} of ${full.hp} HP${car.flat ? ", tyres burst" : ""}` : `${hp} HP`); $("hp").classList.toggle("less", hp < full.hp);
-  const go = $("go"), near = life.near, asked = invite(); go.hidden = !near && !asked; if (asked) text(go, `${touchScreen ? "Tap" : "Press E"} to join ${net.room!.players.find((p) => p.id === asked.by)?.name ?? "a driver"} in ${races[asked.id]?.name}, ${Math.ceil((asked.startAt - net.now()) / 1000)} s`); else if (near) text(go, `${touchScreen ? "Tap" : "Press E"} to race ${near.name}, ${near.laps}`);
+  const go = $("go"), near = life.near, asked = invite(); go.hidden = !near && !asked; if (asked) text(go, `${touchScreen ? "Tap" : "Press E"} to join ${net.room!.players.find((p) => p.id === asked.by)?.name ?? "a driver"} in ${races[asked.id]?.name}, ${Math.ceil((asked.startAt - net.now()) / 1000)} s`); else if (near) text(go, `${touchScreen ? "Tap" : "Press E"} ${near.kind === "duel" ? `to race ${WANTED[near.tier].name}, number ${10 - near.tier}` : near.kind === "getaway" ? `for ${near.name}. ${near.about}` : `to race ${near.name}, ${(near as Race).laps}`}`);
   const n = life.notices[0]; if (n && performance.now() > noteUntil) { life.notices.shift(); call(n.text, n.ms); if (n.text === "Go") sound.beep(true); else if (/^[123]$/.test(n.text)) sound.beep(false); }
 }
 net.onCars = (id, c) => life.brain.hear(id, c, car.x, car.z, people()); const people = () => (net.room?.players ?? []).filter((p) => p.id !== net.id).map((p) => net.remote(p.id)).filter((p) => !!p); let lastTold = 0;
@@ -169,7 +191,7 @@ function clearView(x: number, z: number, dx: number, dz: number, back: number, y
 function frame(t: number) {
   requestAnimationFrame(frame);
   const raw = (t - last) / 1000, dt = Math.min(0.1, Math.max(0, raw)); last = t; frames++; pace += (Math.min(raw, 0.5) - pace) * 0.05;
-  const now = net.now(), r = net.room, driving = inCity(), playing = screenName === "race", cam = engine.camera, alone = (r?.players.length ?? 1) < 2, sky = now + (r?.skip ?? 0) * 60_000, w = forced > 0 && alone ? steady(forced - 1) : weatherAt(sky), hour = solo.hour ?? (driving ? hourAt(now, r?.skip ?? 0) : 17.45); if (!driving) Object.assign(w, { cloud: 0.3, rain: 0, wet: 0.35, mist: 0, haze: 0, heat: 0, storm: 0 });
+  padMenu(); const now = net.now(), r = net.room, driving = inCity(), playing = screenName === "race", cam = engine.camera, alone = (r?.players.length ?? 1) < 2, sky = now + (r?.skip ?? 0) * 60_000, w = forced > 0 && alone ? steady(forced - 1) : weatherAt(sky), hour = solo.hour ?? (driving ? hourAt(now, r?.skip ?? 0) : 17.45); if (!driving) Object.assign(w, { cloud: 0.3, rain: 0, wet: 0.35, mist: 0, haze: 0, heat: 0, storm: 0 });
   if (solo.cloud !== null) w.cloud = solo.cloud; if (solo.rain !== null) w.rain = solo.rain; if (solo.wet !== null) w.wet = solo.wet;
   setTime(hour, w); shared.uRain.value = w.rain;
   if (raw < 0.25 && frames > 60 && document.visibilityState === "visible") engine.adapt(raw * 1000, raw);
@@ -190,7 +212,7 @@ function frame(t: number) {
     slowmo = Math.max(0, slowmo - raw); const still = life.waiting, rate = slowmo > 0 ? 0.28 : 1, sdt = dt * rate;
     const mine = models.get(net.id)!, input = still || !playing ? { steer: 0, gas: 0, brake: still || car.vf > 0.5 ? 1 : 0, drift: false, boost: false } : readControls(); if (still) car.vf = car.vl = 0; car.nitro = career.nitro; const around = life.begin(car, now / 1000, sdt, U.uNight.value, seen); acc = Math.min(acc + raw * rate, 0.25); car.wet = w.wet > 0.42 ? Math.max(w.rain, (w.wet - 0.42) / 0.58) : w.rain;
     while (acc >= 1 / 120) { acc -= 1 / 120; car.step(1 / 120, input, around); }
-    life.update(car, sdt, camLook); sound.siren(life.siren(car.x, car.z)); drawLife(); signs.update(now / 1000, dt);
+    life.update(car, sdt, camLook); sound.siren(life.siren(car.x, car.z)); sound.blades(life.chopper.near(car)); if (life.flash > 0.95) sound.shutter(); for (const q of life.smoking) if (Math.random() < dt * 22) smoke.emit("steam", q.x, q.y, q.z, 0, 1.3, 0); guide(t); drawLife(); signs.update(now / 1000, dt);
     for (const o of life.brain.horns) sound.horn(Math.max(0, 1 - Math.hypot(o.x - car.x, o.z - car.z) / 70)); if (honking() && playing && t - lastHorn > 420) { lastHorn = t; sound.horn(1, true); }
     if (r!.players.length > 1 && t - lastTold > 220) { lastTold = t; const c = life.brain.report(car.x, car.z, people()); if (c.length) net.send({ t: "cars", c }); }
     const hx = Math.sin(car.h), hz = Math.cos(car.h), px = car.x + (hx * car.vf - hz * car.vl) * acc, pz = car.z + (hz * car.vf + hx * car.vl) * acc, y = car.y + car.climb * car.vf * acc;
@@ -202,7 +224,7 @@ function frame(t: number) {
     for (let i = 0; i < 4; i++) { const [a, b] = wheelAt(i), dark = Math.min(0.75, Math.max(0, slip - 3) * 0.12 + (locked ? 0.4 : 0) + (car.flat ? 0.35 : 0)) * (1 - 0.7 * car.wet) * (vAbs + slip > 2 ? 1 : 0); skids.roll(i, a, y, b, dark); if (i > 1 || locked) { if ((slip > 5 || locked) && Math.random() < dt * 34 * (1 - 0.8 * car.wet)) smoke.emit("smoke", a, y + 0.15, b, hx * car.vf * 0.25, 0.5, hz * car.vf * 0.25); } if (car.wet > 0.25 && vAbs > 8 && Math.random() < dt * vAbs * 1.1) smoke.emit("spray", a - hx * 0.5, y + 0.12, b - hz * 0.5, hx * car.vf * 0.45 + (Math.random() - 0.5) * 2, 1.3 + vAbs * 0.03, hz * car.vf * 0.45 + (Math.random() - 0.5) * 2); }
     if (car.wet > 0.3) for (const b of life.brain.bodies) { const v2 = Math.hypot(b.vx, b.vz); if (v2 > 6 && Math.abs(b.x - px) < 45 && Math.abs(b.z - pz) < 45 && Math.random() < dt * v2 * 0.7) smoke.emit("spray", b.x - Math.sin(b.h) * 1.9, (b.y ?? 0) + 0.15, b.z - Math.cos(b.h) * 1.9, b.vx * 0.4, 1.2, b.vz * 0.4); }
     const crash = car.crash.speed, cx = px + hx * car.crash.z + hz * car.crash.x, cz = pz + hz * car.crash.z - hx * car.crash.x, vx = hx * car.vf - hz * car.vl, vz = hz * car.vf + hx * car.vl;
-    if (car.bump > 0.1) { sound.crash(Math.min(1, car.bump * 0.9)); shake = Math.min(1, car.bump * 1.3); for (let i = 0; i < 6 + crash * 2; i++) smoke.emit("spark", cx, y + 0.45, cz, vx * 0.5 + (Math.random() - 0.5) * 11, Math.random() * 4.5, vz * 0.5 + (Math.random() - 0.5) * 11); }
+    if (car.bump > 0.1) { sound.crash(Math.min(1, car.bump * 0.9)); rumble(car.bump, 160 + car.bump * 200); shake = Math.min(1, car.bump * 1.3); for (let i = 0; i < 6 + crash * 2; i++) smoke.emit("spark", cx, y + 0.45, cz, vx * 0.5 + (Math.random() - 0.5) * 11, Math.random() * 4.5, vz * 0.5 + (Math.random() - 0.5) * 11); }
     // hits above a walking bump leave dents, and enough of them slow the car and bend its steering
     if (crash > 3.2) { mine.hit(car.crash.x, car.crash.z, Math.min(0.95, (crash - 2.6) * 0.055)); debris.burst(cx, y + 0.6, cz, vx, vz, Math.min(60, Math.round(crash * 3)), PAINTS[me!.color % 16][1]); for (let i = 0; i < crash * 0.3; i++) smoke.emit("dust", cx, y + 0.4, cz, vx * 0.3 + (Math.random() - 0.5) * 5, 0.8, vz * 0.3 + (Math.random() - 0.5) * 5); if (crash > 13 && !life.shared && !calm.matches && slowmo <= 0) { slowmo = 1.25; crashSide = car.crash.x >= 0 ? 1 : -1; } }
     car.bump = 0; car.crash.speed = 0; car.harm = mine.harm; car.pull = (mine.dent[1] - mine.dent[2]) * -0.12;
@@ -224,7 +246,7 @@ function frame(t: number) {
     const fov = film || slowmo > 0 ? 44 : 58 + (calm.matches ? 0 : v * 0.2 + (boosting ? 8 : 0)); cam.fov += (fov - cam.fov) * (snap ? 1 : 1 - Math.exp(-dt * 5)); cam.updateProjectionMatrix();
     engine.rush += ((calm.matches ? 0 : Math.max(0, v - 40) / 32 + (boosting ? 0.35 : 0)) - engine.rush) * (1 - Math.exp(-dt * 6)); snap = film || slowmo > 0; focus.set(px + dx * 24, y, pz + dz * 24);
     const L = engine.headlight; L.intensity = 240 * U.uNight.value * (0.1 + 0.9 * mine.headlights); L.position.set(px + hx * 1.9, y + 0.75, pz + hz * 1.9); L.target.position.set(px + hx * 30, y - 0.6 + car.climb * 30, pz + hz * 30);
-    if (frames % 2 === 0) drawMap($<HTMLCanvasElement>("round"), px, pz, car.h, v, { ...life.marks2(), friends: dots, races: life.race ? [] : races.map((r) => ({ x: r.x, z: r.z, won: career.wins.has(r.id) })), path: life.race?.line ?? null, heat: life.heat });
+    if (frames % 3 === 0) drawMap($<HTMLCanvasElement>("round"), px, pz, car.h, v, { ...life.marks2(), friends: dots, races: life.race || life.getaway ? [] : spots.filter(shown).map((r) => ({ x: r.x, z: r.z, won: career.wins.has(r.id), kind: r.kind })), path: life.race?.line ?? way, goal: way && goal, heat: life.heat });
     if (t > slowHud) { slowHud = t + 200; const m = Math.floor(((hour % 1) * 60) / 5) * 5, road = roadAt(car.x, car.z, car.y)?.r.name; text($("clock"), `${String(Math.floor(hour)).padStart(2, "0")}:${String(m).padStart(2, "0")}`); text($("sky"), `${w.name === "Sunny" && U.uNight.value > 0.5 ? "Clear" : w.name}, ${MONTHS[monthAt(sky)]}`); if (road) text($("street"), road); text($("district"), net.room!.open ? "Kuala Lumpur" : `Private city ${net.room!.code}`); }
     text($("big"), performance.now() < noteUntil ? note : ""); $("big").classList.toggle("count", /^(\d|Go)$/.test(note)); cam.updateMatrixWorld(); drawTags(r!.players);
   } else {
@@ -238,7 +260,7 @@ function frame(t: number) {
   }
   if (stage && driving) stage.visible = false; if (!driving) engine.drops = 0;
   // tropical storms bring lightning, at the same moment for everyone
-  const slot = Math.floor(now / 9000), chance = Math.abs(Math.sin(slot * 91.7) * 43758.5) % 1, since = now - slot * 9000 - 2000 * chance; if (w.storm > 0.5 && chance < 0.5 && since > 0 && since < 400) { if (boltAt !== slot) { boltAt = slot; sound.thunder(chance * 2.5); } engine.flash = calm.matches ? 0 : Math.max(0, Math.exp(-since / 60) + (since > 130 ? Math.exp(-(since - 130) / 80) * 0.8 : 0)) * 0.9; } else engine.flash = 0;
+  const slot = Math.floor(now / 9000), chance = Math.abs(Math.sin(slot * 91.7) * 43758.5) % 1, since = now - slot * 9000 - 2000 * chance; if (w.storm > 0.5 && chance < 0.5 && since > 0 && since < 400) { if (boltAt !== slot) { boltAt = slot; sound.thunder(chance * 2.5); } engine.flash = calm.matches ? 0 : Math.max(0, Math.exp(-since / 60) + (since > 130 ? Math.exp(-(since - 130) / 80) * 0.8 : 0)) * 0.9; } else engine.flash = 0; engine.flash = Math.max(engine.flash, life.flash * (calm.matches ? 0.15 : 0.8));
   debris.update(dt * (slowmo > 0 ? 0.28 : 1)); rain.update(w.rain, cam, focus.y, engine.height, dt); sound.setRain(w.rain); engine.heat = calm.matches ? 0 : w.heat * Math.max(0, U.uSunDir.value.y - 0.3) * 1.5 * (1 - U.uNight.value); smoke.update(dt * (slowmo > 0 ? 0.28 : 1), engine.height); cam.getWorldDirection(camLook).setY(0).normalize(); crowd.update(cam.position.x, cam.position.z, driving ? 300 : 150, driving ? life.moving : []); engine.dressing.update(cam.position.x, cam.position.z, dt); engine.fliers.update(cam.position.x, cam.position.z, now / 1000, dt, hour, w.rain, { x: car.x, z: car.z, v: car.vf }); engine.shiny = driving ? models.get(net.id) ?? null : stage; engine.render(t / 1000, focus);
 }
 applyQuality();

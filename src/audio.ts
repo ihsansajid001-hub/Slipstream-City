@@ -36,6 +36,15 @@ export class Sound {
     if (!this.wail) { if (level <= 0) return; const o = this.ctx.createOscillator(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain(); o.type = "square"; f.type = "bandpass"; f.frequency.value = 1100; f.Q.value = 1.2; g.gain.value = 0; o.connect(f).connect(g).connect(this.master); o.start(); this.wail = { o, g }; }
     this.wail.o.frequency.setTargetAtTime(860 + 330 * Math.sin(t * 5.2), t, 0.03); this.wail.g.gain.setTargetAtTime(Math.max(0, level) ** 2 * 0.09, t, 0.1);
   }
+  private chop: { g: GainNode } | null = null;
+  /** The helicopter's blades, 0 to 1. */
+  blades(level: number) {
+    if (!this.ctx || (!this.chop && level <= 0)) return;
+    if (!this.chop) { const c = this.ctx, n = c.createBufferSource(), f = c.createBiquadFilter(), beat = c.createGain(), lfo = c.createOscillator(), depth = c.createGain(), g = c.createGain(); n.buffer = this.noise; n.loop = true; f.type = "lowpass"; f.frequency.value = 340; beat.gain.value = 0.5; lfo.type = "sawtooth"; lfo.frequency.value = 13; depth.gain.value = 0.5; g.gain.value = 0; lfo.connect(depth).connect(beat.gain); n.connect(f).connect(beat).connect(g).connect(this.master); n.start(); lfo.start(); this.chop = { g }; }
+    this.chop.g.gain.setTargetAtTime(level ** 1.6 * 0.5, this.ctx.currentTime, 0.15);
+  }
+  /** A camera shutter. */
+  shutter() { this.burst(0.05, "highpass", 3000, 6000, 0.35); this.burst(0.07, "highpass", 2400, 5000, 0.25, 0.7, 0.09); }
   private rain!: GainNode;
   setRain(level: number) { if (this.ctx) this.rain.gain.setTargetAtTime(level * 0.05, this.ctx.currentTime, 0.25); }
   setMode(m: Sound["mode"]) {

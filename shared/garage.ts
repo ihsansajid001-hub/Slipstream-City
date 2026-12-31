@@ -19,6 +19,11 @@ export const GARAGE: CityCarSpec[] = [
 /** Sixteen paints, each in three finishes. A car's colour travels as paint + 16 x finish. The first eight match the race track's. */
 export const PAINTS: [name: string, hex: number][] = [["Lagoon", 0x0b5a5e], ["Rambutan", 0x8c1648], ["Turmeric", 0xc07a08], ["Orchid", 0x3a2170], ["Rainforest", 0x0f4a2a], ["Sambal", 0xb8380c], ["Pearl white", 0xd9dbdc], ["Royal blue", 0x123f8a], ["Jet black", 0x08090a], ["Gunmetal", 0x2b3035], ["Silver", 0x9ea4a8], ["Signal red", 0xa30a0c], ["Sky", 0x3a86b4], ["Lime", 0x6f9c12], ["Copper", 0x7a3a18], ["Midnight", 0x070d2a]];
 export const FINISHES = ["Gloss", "Metallic", "Matte"];
+/** Parts that change how a car looks. They travel inside the colour number: paint + 16 x finish + 48 x wheels + 144 x spoiler + 432 x stickers. */
+export const WHEELS = ["Factory wheels", "Five spoke", "Mesh"], SPOILERS = ["No spoiler", "Lip", "Track wing"], STICKERS = ["Plain", "Racing stripes", "Side flash", "Tiger"];
+export const LOOKS = 1728;
+export const looks = (c: number) => ({ paint: c % 16, finish: Math.floor(c / 16) % 3, wheels: Math.floor(c / 48) % 3, spoiler: Math.floor(c / 144) % 3, sticker: Math.floor(c / 432) % 4 });
+export const pack = (l: ReturnType<typeof looks>) => l.paint + 16 * l.finish + 48 * l.wheels + 144 * l.spoiler + 432 * l.sticker;
 export const paintHex = (c: number) => `#${PAINTS[c % 16][1].toString(16).padStart(6, "0")}`;
 /** A brighter version for names and map marks. */
 export const paintMark = (c: number) => { const h = PAINTS[c % 16][1], v = [h >> 16, (h >> 8) & 255, h & 255], top = Math.max(...v, 40), k = 235 / top; return `rgb(${v.map((n) => Math.round(Math.min(255, 28 + n * k * 0.88))).join(" ")})`; };

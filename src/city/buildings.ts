@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { buildings, HALF_X, HALF_Z, near, repairs } from "../../shared/city.ts";
 import { lit } from "./light.ts";
+import { buildLandmarks, replaced } from "./landmarks.ts";
 import { shopSigns } from "./signs.ts";
 import { Builder, loadTexture } from "./streets.ts";
 
@@ -31,7 +32,7 @@ const COLOR = /* glsl */ `
   float pick=fract(seed*13.7),front=style<.5?(pick<.4?0.:pick<.75?1.:2.):style<1.5?3.+floor(pick*4.99):style<2.5?(pick<.5?-1.:pick<.75?8.:9.):style<3.5?-1.:style<4.5?7.+floor(pick*2.99):-1.;
   #define BAND(x,a,b,w) (smoothstep((a)-(w),(a)+(w),x)-smoothstep((b)-(w),(b)+(w),x))
   if(roof>1.5){ // a sign hung out over the pavement, read from top to bottom
-    float id=floor(seed*31.99); vec3 sg=texture2D(tShop,(vec2(mod(id,4.),7.-floor(id/4.))+clamp(vA.xy,.01,.99))/vec2(4.,8.)).rgb; wall=sg*.85; glow=sg*(.04+1.3*uNight); rgh=.45; } else if(roof>.5){ wall=con*(.45+.5*fbm(vWPos.xz*.15))*mix(vec3(.9),vec3(.75,.62,.52),step(style,3.5)*step(2.5,style)); }
+    float id=floor(seed*31.99); vec3 sg=texture2D(tShop,(vec2(mod(id,4.),7.-floor(id/4.))+clamp(vA.xy,.01,.99))/vec2(4.,8.)).rgb; wall=sg*.85; glow=sg*(.04+1.3*uNight); rgh=.45; } else if(roof>1.1){ wall=con*mix(vec3(1.2,1.16,1.08),vec3(.98,.98,1.),step(.5,fract(seed*3.3)))*(.72+.4*fbm(vWPos.xz*.3+vWPos.y*.2)); if(vNorm.y<-.5) wall*=.6; } else if(roof>.5){ wall=con*(.45+.5*fbm(vWPos.xz*.15))*mix(vec3(.9),vec3(.75,.62,.52),step(style,3.5)*step(2.5,style)); }
   else {
     float avg; vec3 g=vec3(.05,.065,.08); float ground=step(vWPos.y,3.6);
     if(front>-.5){ // a photographed front, with its windows set back into the wall
@@ -92,10 +93,11 @@ const COLOR = /* glsl */ `
 const DARK = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 
 export function buildBuildings() {
-  const group = new THREE.Group(), tiles = new Map<string, Builder>(), cols = Math.ceil((HALF_X * 2) / TILE);
+  const group = new THREE.Group(), tiles = new Map<string, Builder>(), fine = new Map<string, Builder>(), cols = Math.ceil((HALF_X * 2) / TILE);
   for (const b of buildings) {
+    if (replaced(b)) continue;
     const cx = b.p.reduce((a, q) => a + q[0], 0) / b.p.length, cz = b.p.reduce((a, q) => a + q[1], 0) / b.p.length;
-    const key = `${Math.floor((cx + HALF_X) / TILE) + cols * Math.floor((cz + HALF_Z) / TILE)}`; let t = tiles.get(key); if (!t) tiles.set(key, (t = new Builder()));
+    const key = `${Math.floor((cx + HALF_X) / TILE) + cols * Math.floor((cz + HALF_Z) / TILE)}`; let t = tiles.get(key); if (!t) tiles.set(key, (t = new Builder())); let near1 = fine.get(key); if (!near1) fine.set(key, (near1 = new Builder()));
     const info = [b.style, b.seed, b.h, 0], bay = BAY[b.style]; let run = b.seed * 50;
     for (let k = 0; k < b.p.length; k++) {
       const p = b.p[k], q = b.p[(k + 1) % b.p.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = [(q[1] - p[1]) / l, 0, -(q[0] - p[0]) / l], bays = Math.max(1, Math.round(l / bay)), u = Math.round(run);
@@ -104,13 +106,21 @@ export function buildBuildings() {
       t.vert([p[0], y1, p[1]], n, [u, y1 / 3.6, run, 0], info); t.vert([q[0], y0, q[1]], n, [u + w, y0 / 3.6, run + l, 0], info); t.vert([q[0], y1, q[1]], n, [u + w, y1 / 3.6, run + l, 0], info);
       t.i.push(v, v + 1, v + 2, v + 2, v + 1, v + 3); run += l;
       // walls along a street get a concrete canopy over the pavement, and signs hung out from the front
-      if (l < 6 || y0 > 0.5 || y1 < 7 || b.style > 4) continue; const mx = (p[0] + q[0]) / 2 + n[0] * 3, mz = (p[1] + q[1]) / 2 + n[2] * 3; if (!near(mx, mz).some((o) => o.y < 1)) continue; const tile = t, dx = (q[0] - p[0]) / l, dz = (q[1] - p[1]) / l;
+      if (l < 6 || y0 > 0.5 || y1 < 7 || b.style > 4) continue; const mx = (p[0] + q[0]) / 2 + n[0] * 3, mz = (p[1] + q[1]) / 2 + n[2] * 3; if (!near(mx, mz).some((o) => o.y < 1)) continue; const tile = near1, dx = (q[0] - p[0]) / l, dz = (q[1] - p[1]) / l;
       const box = (s0: number, s1: number, d0: number, d1: number, lo: number, hi: number, inf: number[], sign: boolean) => {
         const at = (s: number, d: number, y: number) => [p[0] + dx * s + n[0] * d, y, p[1] + dz * s + n[2] * d]; const face = (c: number[][], m: number[]) => { const e = tile.p.length / 3; c.forEach((o, i) => tile.vert(o, m, sign ? [i % 2, i > 1 ? 1 : 0, 0, 0] : [0, 0, 0, 0], inf)); const w1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]], w2 = [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]], out = (w1[1] * w2[2] - w1[2] * w2[1]) * m[0] + (w1[2] * w2[0] - w1[0] * w2[2]) * m[1] + (w1[0] * w2[1] - w1[1] * w2[0]) * m[2]; if (out > 0) tile.i.push(e, e + 1, e + 2, e + 2, e + 1, e + 3); else tile.i.push(e, e + 2, e + 1, e + 1, e + 2, e + 3); };
         face([at(s0, d1, lo), at(s0, d1, hi), at(s1, d1, lo), at(s1, d1, hi)], n); face([at(s0, d0, hi), at(s1, d0, hi), at(s0, d1, hi), at(s1, d1, hi)], [0, 1, 0]); face([at(s0, d0, lo), at(s1, d0, lo), at(s0, d1, lo), at(s1, d1, lo)], [0, -1, 0]);
         face([at(s0, d1, hi), at(s0, d1, lo), at(s0, d0, hi), at(s0, d0, lo)], [-dx, 0, -dz]); face([at(s1, d0, hi), at(s1, d0, lo), at(s1, d1, hi), at(s1, d1, lo)], [dx, 0, dz]);
       };
-      box(0.1, l - 0.1, 0, 1.5, 3.62, 3.86, info.slice(0, 2).concat(3.86, 1), false); const r1 = (i: number) => { const v = Math.sin(b.seed * 531 + k * 17.3 + i * 9.1) * 43758.5; return v - Math.floor(v); };
+      box(0.1, l - 0.1, 0, 1.5, 3.62, 3.86, info.slice(0, 2).concat(3.86, 1), false);
+      // raised trim: floor ledges, pillars, balconies and a cornice, so walls catch the light and cast shadows
+      const trim = [b.style, b.seed, 0, 1.3], floors = Math.min(9, Math.floor(y1 / 3.6 + 0.01)), step = l / bays;
+      if (y1 < 90) box(-0.12, l + 0.12, 0, b.style === 3 ? 0.55 : 0.32, y1 - 0.45, y1 + (b.style === 3 ? 0.35 : 0.7), trim, false);
+      if (b.style === 2 && (b.seed * 13.7) % 1 < 0.5) { for (let f = 1; f < floors; f++) for (let i = 0; i < bays; i++) if ((u + i) % 2) box((i + 0.05) * step, (i + 0.95) * step, 0, 1.15, f * 3.6 - 0.12, f * 3.6 + 1.02, trim, false); }
+      else if (b.style > 0) {
+        for (let f = 2; f < floors; f++) box(0, l, 0, b.style === 3 ? 0.3 : 0.2, f * 3.6 - 0.16, f * 3.6 + 0.14, trim, false);
+        if (b.style !== 2) for (let i = 0; i <= bays; i += b.style === 3 ? 1 : 2) box(Math.max(0, i * step - 0.24), Math.min(l, i * step + 0.24), 0, 0.3, 3.86, Math.min(y1 - 0.45, floors * 3.6), trim, false);
+      } else for (let f = 1; f < Math.min(3, floors); f++) box(0, l, 0, 0.45, f * 3.6 + 3.3, f * 3.6 + 3.6, trim, false); const r1 = (i: number) => { const v = Math.sin(b.seed * 531 + k * 17.3 + i * 9.1) * 43758.5; return v - Math.floor(v); };
       if (b.style > 0 && b.style < 4) for (let s = 3 + r1(0) * 4, i = 1; s < l - 2; s += 7 + r1(i) * 9, i++) if (r1(i + 20) > 0.35) { const h = 2.6 + r1(i + 40) * 1.6, lo = 4.6 + r1(i + 60); if (lo + h < y1) box(s, s + 0.16, 0.15, 1.05, lo, lo + h, [b.style, r1(i + 80), 0, 2], true); }
     }
     // rooftops: a set-back top floor on tall blocks, lift rooms, cooling units and masts
@@ -149,7 +159,11 @@ export function buildBuildings() {
     normal: "{ vec3 T=normalize(cross(vec3(0.,1.,0.),vNorm+vec3(1e-4,0.,0.))); vec3 wn=vNorm; if(roof<.5) wn=normalize(vNorm+T*tilt.x+vec3(0.,tilt.y,0.)); normal=normalize((viewMatrix*vec4(wn,0.)).xyz); } metalnessFactor=metal;",
   });
   for (const t of tiles.values()) { const m = new THREE.Mesh(t.geometry(), mat); m.receiveShadow = true; group.add(m); }
-  return { group, shops, shadowMaterial: DARK };
+  group.add(buildLandmarks());
+  // the raised trim is only drawn close by
+  const trims = [...fine].filter(([, t]) => t.i.length).map(([key, t]) => { const m = new THREE.Mesh(t.geometry(), mat), k = Number(key), i = ((k % cols) + cols) % cols, j = Math.floor(k / cols); m.castShadow = m.receiveShadow = true; group.add(m); return { m, x: (i + 0.5) * TILE - HALF_X, z: (j + 0.5) * TILE - HALF_Z }; });
+  const update = (x: number, z: number) => { for (const t of trims) t.m.visible = Math.hypot(Math.max(0, Math.abs(t.x - x) - TILE / 2), Math.max(0, Math.abs(t.z - z) - TILE / 2)) < 110; };
+  return { update, group, shops, shadowMaterial: DARK };
 }
 
 let signMaterial: THREE.MeshBasicMaterial | null = null;

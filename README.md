@@ -45,6 +45,10 @@ Central Kuala Lumpur at real scale, about 3.8 by 3.2 km round KLCC: 185 km of st
 - `src/city/traffic.ts` is the drivers: they keep their distance, stop at red lights, give way, pull over for sirens and steer round a blocked lane. `src/bodies.ts` makes cars hit, spin and push each other as solid boxes.
 - `src/city/` draws it all.
 
+The Petronas Towers, KL Tower and Merdeka 118 are modelled one by one in `src/city/landmarks.ts`. Nobody walks the streets: the only living things are birds, bats at dusk and the odd airliner overhead (`src/city/fliers.ts`).
+
+The scene is drawn with about a third to a half of the picture's pixels and rebuilt to full size from the frames before (`taaMat` in `src/city/engine.ts`). The game picks the exact share from how fast your computer is.
+
 ### Weather
 
 Eight kinds, following Kuala Lumpur: sunny, hot and humid, cloudy, drizzle, monsoon rain, thunderstorm, morning mist and haze. Mist comes early, storms build in the late afternoon, long rain belongs to the turn of the year and smoke haze to June to October. Each day in the city is the next month. Alone, you can pick the weather in Settings.

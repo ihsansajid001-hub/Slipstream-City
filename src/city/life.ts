@@ -274,6 +274,8 @@ function trapModel(w: number) {
   const g = new THREE.Group(), box = (x: number, y: number, z: number, a: number, b: number, c: number, m: THREE.Material) => { const o = new THREE.Mesh(BOXG, m); o.position.set(x, y, z); o.scale.set(a, b, c); g.add(o); };
   for (const e of [-1, 1]) { const x = e * (w / 2 + 0.9); box(x, 1.3, 0, 0.12, 2.6, 0.12, BLACK); box(x, 2.8, 0, 0.5, 0.62, 0.7, YELLOW); for (const k of [-1, 1]) box(x - e * 0.1, 2.85, k * 0.36, 0.26, 0.26, 0.04, LENS); } box(0, 0.05, 0, w, 0.02, 0.3, LINE); return g;
 }
+/** One small piece of everything a chase can put on the road, to have its materials ready. */
+export function chaseParts() { const g = new THREE.Group(); for (const m of [BLACK, YELLOW, LENS, LINE, STEEL]) g.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), m)); return g; }
 const STRIP = new THREE.BoxGeometry(1, 0.05, 0.45), STEEL = new THREE.MeshStandardMaterial({ color: 0x24272a, metalness: 0.7, roughness: 0.4 });
 const sync = (b: Solid, c: CarPhysics) => { Object.assign(b, c.body); };
 const speedOf = (c: CarPhysics) => ({ vx: Math.sin(c.h) * c.vf - Math.cos(c.h) * c.vl, vz: Math.cos(c.h) * c.vf + Math.sin(c.h) * c.vl });

@@ -14,6 +14,17 @@ export function within(b: THREE.BatchedMesh, x: number, z: number, far: number) 
   at.forEach((s, i) => { const on = Math.hypot(s.center.x - x, s.center.z - z) - s.radius < far; if (b.getVisibleAt(i) !== on) b.setVisibleAt(i, on); });
 }
 
+/** What only the player's own view shows, and what only reflections show: wet roads and car paint get simpler copies. */
+const DIRECT = 1, MIRRORED = 2;
+export function directOnly<T extends THREE.Object3D>(o: T): T { o.traverse((c) => c.layers.set(DIRECT)); return o; }
+export function mirroredOnly<T extends THREE.Object3D>(o: T): T { o.layers.set(MIRRORED); return o; }
+export function seesDirect(c: THREE.Camera) { c.layers.enable(DIRECT); }
+export function seesMirrored(c: THREE.Camera) { c.layers.enable(MIRRORED); }
+/** A simpler shape for reflections, standing exactly where the detailed copies stand. Keep its `count` the same as theirs. */
+export function simpler(of: THREE.InstancedMesh, g: THREE.BufferGeometry) {
+  const o = new THREE.InstancedMesh(g, of.material, of.instanceMatrix.count); o.instanceMatrix = of.instanceMatrix; o.instanceColor = of.instanceColor; o.count = 0; o.frustumCulled = false; return mirroredOnly(o);
+}
+
 /** Sharp shadows only reach this far from the camera, so nothing beyond it has to be drawn into them. */
 export const SHADE = 92;
 /** Only the first `near` copies, which must be the closest ones, cast a shadow. */

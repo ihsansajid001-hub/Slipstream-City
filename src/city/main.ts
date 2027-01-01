@@ -3,6 +3,7 @@ import "@fontsource/saira-condensed/700.css";
 import "@fontsource/saira-condensed/800.css";
 import "./city.css";
 import * as THREE from "three";
+import { directOnly } from "./batch.ts";
 import { FINISHES, GARAGE, garageAt, LOOKS, looks, NITRO_LEVEL, pack, paintHex, paintMark, PAINTS, SPOILERS, STICKERS, tuned, WHEELS } from "../../shared/garage.ts";
 import { ground, repairAt, repairs, roadAt, spawn, touch } from "../../shared/city.ts";
 import { closest, route } from "../../shared/nav.ts";
@@ -10,7 +11,7 @@ import { hourAt, monthAt, MONTHS, steady, WEATHERS, weatherAt } from "../../shar
 import { BOOST, BRAKE, copOwner, DRIFT, SIREN, type PlayerInfo, type RoomInfo } from "../../shared/protocol.ts";
 import { Sound } from "../audio.ts";
 import { CarPhysics } from "../car-physics.ts";
-import type { Quality } from "../gfx/engine.ts";
+import type { Level } from "./engine.ts";
 import { shared } from "../gfx/patch.ts";
 import { Debris, Skids } from "../gfx/wreck.ts";
 import type { Solid } from "../bodies.ts";
@@ -21,7 +22,7 @@ import { CityCar } from "./cars.ts";
 import { Crowd } from "./crowd.ts";
 import { CityEngine } from "./engine.ts";
 import { drawMap, gearbox } from "./hud.ts";
-import { accepts, duels, Life, nextRival, races, shown, spots, WANTED, type Race, type Spot } from "./life.ts";
+import { accepts, chaseParts, duels, Life, nextRival, races, shown, spots, WANTED, type Race, type Spot } from "./life.ts";
 import { setTime, U } from "./light.ts";
 import { TrafficLights } from "./lights3d.ts";
 import { Rain, Smoke } from "./weather.ts";
@@ -38,7 +39,7 @@ try { engine = new CityEngine(canvas); }
 catch (e) { text($("loading"), "This game needs WebGL 2. Turn on hardware acceleration in your browser, or try another browser."); throw e; }
 
 const net = new Net(), sound = new Sound(), car = new CarPhysics(), smoke = new Smoke(), rain = new Rain(), crowd = new Crowd(), life = new Life(), debris = new Debris(), skids = new Skids(), signs = new TrafficLights(), models = new Map<number, CityCar>(), heights = new Map<number, number>();
-car.world = { touch, ground }; engine.scene.add(smoke, rain, crowd, life, debris, skids, signs);
+car.world = { touch, ground }; engine.scene.add(smoke, directOnly(rain), crowd, life, debris, skids, signs);
 let me: PlayerInfo | undefined, screenName = "loading", lastSent = 0, lastCops = 0, copsOut = false, placed = false; const cops = new Map<number, CityCar>();
 let room = new URLSearchParams(location.search).get("room")?.toUpperCase();
 
@@ -127,7 +128,7 @@ addEventListener("keydown", (e) => {
 // drivers alone in the city may pick the weather; with friends everyone shares the live one
 let forced = 0; const skyPick = $<HTMLSelectElement>("weather"); WEATHERS.forEach((w, i) => skyPick.add(new Option(w.name, String(i + 1)))); skyPick.addEventListener("change", () => { forced = Number(skyPick.value); });
 const quality = $<HTMLSelectElement>("quality"); quality.value = localStorage.getItem("quality") ?? "auto"; let slow = 0;
-const applyQuality = () => { localStorage.setItem("quality", quality.value); engine.setQuality(quality.value === "auto" ? (touchScreen ? "low" : "medium") : (quality.value as Quality)); slow = 0; };
+const applyQuality = () => { localStorage.setItem("quality", quality.value); engine.setQuality(quality.value === "auto" ? (touchScreen ? "low" : "medium") : (quality.value as Level)); slow = 0; };
 quality.addEventListener("change", () => { applyQuality(); quality.blur(); });
 
 const fpsPick = $<HTMLSelectElement>("fps-pick"); fpsPick.value = localStorage.getItem("fps") === "on" ? "on" : "off"; let shown1 = 0, shownAt = 0;
@@ -278,4 +279,7 @@ function frame(t: number) {
 }
 applyQuality();
 if (import.meta.env.DEV) Object.assign(window, { game: { sound, life, races, career, engine, car, net, models, solo, repairs, U, pace: () => pace } });
-requestAnimationFrame((t) => { last = t; frame(t); if (screenName === "loading") show(room ? "home" : "title"); });
+requestAnimationFrame((t) => { last = t; frame(t); if (screenName === "loading") show(room ? "home" : "title");
+  // while the title is up: whatever a drive can bring along later is made ready now, so nothing stops the game then
+  const spares = [new CityCar(0, "polis", "", true), new CityCar(color, garageAt(kind).id, "")]; void Promise.all(spares.map((c) => c.ready)).then(() => engine.warm([...spares, chaseParts()])).catch((e) => console.warn(e));
+});

@@ -75,7 +75,7 @@ vec3 skyBase(vec3 d){ float h=max(d.y,0.),m=max(dot(d,uDiscDir),0.);
   return mix(uZenith,uHorizon,exp(-h*4.6))+uGlow*(pow(m,5.)*.16+pow(m,40.)*.35+pow(m,400.)*.8); }
 /** Shadows of buildings and flyovers, (5) with soft edges. */
 float farShadow(vec3 P){ vec3 c=(uFarM*vec4(P,1.)).xyz; vec2 e=abs(c.xy-.5); if(max(e.x,e.y)>.497||c.z>1.) return 1.;
-  float s=0.; const float t=1.15/2048.; c.z-=.0007;
+  float s=0.; const float t=1.15/2048.; c.z-=.0007; if(distance(P,cameraPosition)>170.) return mix(texture(tFar,c),1.,smoothstep(.44,.497,max(e.x,e.y))); // too far off to see a soft edge
   s+=texture(tFar,c+vec3(-t,-t*.4,0.))+texture(tFar,c+vec3(t*.4,-t,0.))+texture(tFar,c+vec3(t,t*.4,0.))+texture(tFar,c+vec3(-t*.4,t,0.));
   return mix(s*.25,1.,smoothstep(.44,.497,max(e.x,e.y))); }
 float farShadow1(vec3 P){ vec3 c=(uFarM*vec4(P,1.)).xyz; vec2 e=abs(c.xy-.5); if(max(e.x,e.y)>.497||c.z>1.) return 1.; return texture(tFar,c); }

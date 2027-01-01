@@ -129,7 +129,7 @@ let note = "", noteUntil = 0;
 const call = (s: string, ms = 1600) => { note = s; noteUntil = performance.now() + ms; };
 
 const quality = $<HTMLSelectElement>("quality");
-quality.value = localStorage.getItem("quality") ?? "auto";
+quality.value = localStorage.getItem("quality") ?? "auto"; if (!quality.value) quality.value = "high"; // the city has one level more
 const applyQuality = () => { localStorage.setItem("quality", quality.value); engine.setQuality(quality.value === "auto" ? (touch ? "medium" : "high") : (quality.value as Quality)); slow = 0; capped = false; check = null; };
 quality.addEventListener("change", () => { applyQuality(); quality.blur(); });
 

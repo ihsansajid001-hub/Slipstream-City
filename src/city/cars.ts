@@ -96,7 +96,7 @@ export class CityCar extends THREE.Group {
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = true; to.add(o); return o; };
     this.add(this.hull); this.hull.add(this.body);
     let gone = false; this.gone = () => { gone = true; };
-    void carShape(police ? "polis" : id).then(({ parts, wheels: wheelAt, plates: plateAt, size, radius }) => {
+    this.ready = carShape(police ? "polis" : id).then(({ parts, wheels: wheelAt, plates: plateAt, size, radius }) => {
       if (gone) return; this.radius = radius;
       for (const [role, g] of parts) if (!role.startsWith("w_")) { const o = mesh(g, mats[role], this.body, role === "paint" || role === "glass"); if (role === "glass") o.renderOrder = 2; if (role === "lens") o.renderOrder = 3; }
       for (const [x, y, z, big, wide] of wheelAt) {
@@ -120,7 +120,7 @@ export class CityCar extends THREE.Group {
       if (police) for (const k of [-1, 1]) { const m = new THREE.MeshBasicMaterial(); this.own.push(m); this.bar.push(mesh(new THREE.BoxGeometry(0.44, 0.09, 0.2).translate(k * 0.3, size[1] - 0.04, -0.18), m, this.body, false)); }
     }).catch((e) => console.warn(e));
   }
-  private gone = () => {}; private coat!: THREE.MeshPhysicalMaterial;
+  /** settles once the body is there */ ready!: Promise<void>; private gone = () => {}; private coat!: THREE.MeshPhysicalMaterial;
   repaint(color: number) { this.look = color; const l = looks(color), c = PAINTS[l.paint][1], light = ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255) > 330; this.stickU.uSticker.value = l.sticker; this.stickU.uInk.value.set(light ? 0x0c0d0f : l.sticker === 3 ? 0x08080a : 0xe6e8ea); if (l.sticker === 3 && !light && l.paint > 7 && c < 0x303540) this.stickU.uInk.value.set(0x9c5a10); this.fit(); const [metal, rough, lacquer] = FINISH[Math.floor(color / PAINTS.length) % FINISH.length]; this.coat.color.set(PAINTS[color % PAINTS.length][1]); this.coat.metalness = metal; this.coat.roughness = rough; this.coat.clearcoat = lacquer; this.shineU.value = lacquer; }
   /** Adds a dent where something hit: x across the car, z along it, strength 0 to 1. */
   hit(x: number, z: number, strength: number) { ZONES.forEach(([a, b], i) => { const near = Math.max(0, 1 - Math.hypot(a - x, b - z) / 1.5); this.dent[i] = Math.min(1, this.dent[i] + strength * near); }); this.lamps(); }

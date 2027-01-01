@@ -4,7 +4,7 @@ import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { HALF_X, HALF_Z } from "../../shared/city.ts";
 import type { Quality } from "../gfx/engine.ts";
-import { within } from "./batch.ts";
+import { directOnly, seesDirect, seesMirrored, within } from "./batch.ts";
 import { buildBuildings } from "./buildings.ts";
 import { LIVE } from "./cars.ts";
 import { exposure, LIGHT_GLSL, U } from "./light.ts";
@@ -14,10 +14,13 @@ import { roadSigns } from "./signs.ts";
 import { buildProps } from "./props.ts";
 import { buildGround } from "./streets.ts";
 
+export type Level = Quality | "ultra";
 const LEVELS = {
-  high: { ratio: 1.2, msaa: 0, mirror: 0.55, shadow: 2048, steps: 9, ao: 8, reach: 330 },
-  medium: { ratio: 1, msaa: 0, mirror: 0.4, shadow: 2048, steps: 8, ao: 7, reach: 260 },
-  low: { ratio: 0.9, msaa: 0, mirror: 0.3, shadow: 1024, steps: 6, ao: 5, reach: 160 },
+  // for a separate graphics card: every pixel of the screen, longer shadows and mirrors, more trees in full
+  ultra: { ratio: 2, sharp: 1, msaa: 0, mirror: 0.7, shadow: 4096, steps: 14, ao: 14, reach: 460 },
+  high: { ratio: 1.2, sharp: 0.8, msaa: 0, mirror: 0.45, shadow: 2048, steps: 9, ao: 8, reach: 330 },
+  medium: { ratio: 1, sharp: 0.8, msaa: 0, mirror: 0.4, shadow: 2048, steps: 8, ao: 7, reach: 260 },
+  low: { ratio: 0.9, sharp: 0.8, msaa: 0, mirror: 0.3, shadow: 1024, steps: 6, ao: 5, reach: 160 },
 };
 const VERT = "varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }";
 const DEPTH = /* glsl */ `varying vec2 vUv; uniform sampler2D tDepth; uniform mat4 uInvProj;
@@ -27,8 +30,8 @@ float dither(){ vec2 p=mod(floor(gl_FragCoord.xy),4.); return (mod(p.x*4.+p.y*5.
 const LEAN = { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat } as const;
 const half = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
 const FAR = 700;
-/** The scene is drawn at this share of the finished picture, and never smaller than the second number. */
-const SHARP = 0.8, SOFT = 0.66;
+/** The scene is never drawn at less than this share of the finished picture. */
+const SOFT = 0.66;
 
 function skyDome() {
   const m = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({
@@ -55,9 +58,9 @@ export class CityEngine {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(60, 1, 0.3, 6000);
   dressing = new Dressing();
   headlight = new THREE.SpotLight(0xfff0d8, 0, 90, 0.55, 0.75, 1.6);
-  quality: Quality = "medium"; rush = 0;
+  quality: Level = "medium"; rush = 0;
   /** share of the finished picture's size the scene is drawn at; the smoothing step rebuilds the rest from the frames before */
-  scale = SHARP; height = 1;
+  scale = 0.8; height = 1;
   /** water on the lens, how much the wind blows it off, and lightning */
   drops = 0; flow = 0; flash = 0;
   private sun = new THREE.DirectionalLight(0xffffff, 1);
@@ -70,7 +73,7 @@ export class CityEngine {
   private live = new THREE.WebGLCubeRenderTarget(128, { stencilBuffer: true, ...LEAN, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); private liveCam = new THREE.CubeCamera(0.5, 900, this.live); private side = 0; private tick = 0;
   /** the car whose paint mirrors the street; it is left out of its own reflection */
   shiny: THREE.Object3D | null = null;
-  private outW = 0; private outH = 0; private past = [0, 1].map(() => half()); private turn = 0; private frame = 0; private lastView = new THREE.Matrix4(); private lastCar = new THREE.Matrix4(); private taaMat: THREE.ShaderMaterial; /** forget the last picture, after the camera has jumped */ cut = true; private lastAt = new THREE.Vector3(); private lanes = new THREE.Vector3(1e9, 0, 0);
+  private outW = 0; private outH = 0; private past = [0, 1].map(() => new THREE.WebGLRenderTarget(1, 1, { ...LEAN, depthBuffer: false })); private turn = 0; private frame = 0; private lastView = new THREE.Matrix4(); private lastCar = new THREE.Matrix4(); private taaMat: THREE.ShaderMaterial; /** forget the last picture, after the camera has jumped */ cut = true; private lastAt = new THREE.Vector3(); private lanes = new THREE.Vector3(1e9, 0, 0);
   fliers = new Fliers(); private quad = new FullScreenQuad(); private bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.34, 0.55, 1.0);
   private pm: THREE.PMREMGenerator; private envScene = new THREE.Scene(); private envRT: THREE.WebGLRenderTarget | null = null; private envKey = "";
   private depthU = { tDepth: { value: null as THREE.Texture | null }, uInvProj: { value: new THREE.Matrix4() } };
@@ -84,7 +87,7 @@ export class CityEngine {
     const d = (this.farRT.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType)); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; U.tFar.value = d;
     U.tMirror.value = this.mirror.texture;
     this.scene.matrixWorldAutoUpdate = false; /* done once a frame, not once for every view */ this.bloom.blendMaterial.visible = false; /* the glow is added in the last step instead */
-    this.scene.add(this.dome, this.ground, this.city.group, this.city.shops, this.props.group, this.dressing, this.fliers, roadSigns(), this.sun, this.sun.target, this.headlight, this.headlight.target);
+    this.scene.add(this.dome, this.ground, this.city.group, this.city.shops, this.props.group, this.dressing, directOnly(this.fliers), roadSigns(), this.sun, this.sun.target, this.headlight, this.headlight.target);
     this.sun.castShadow = true; const c = this.sun.shadow.camera; c.left = c.bottom = -60; c.right = c.top = 60; c.near = 1; c.far = 260;
     this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.05; this.sun.shadow.radius = 2.5;
     this.pm = new THREE.PMREMGenerator(r);
@@ -93,7 +96,7 @@ export class CityEngine {
     const ring = new THREE.Mesh(new THREE.CylinderGeometry(50, 50, 40, 60, 1, true), new THREE.ShaderMaterial({ side: THREE.BackSide, transparent: true, uniforms: U, vertexShader: "varying vec2 vU; varying float vY; void main(){ vU=uv; vY=position.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
       fragmentShader: `varying vec2 vU; varying float vY; ${LIGHT_GLSL} void main(){ float k=floor(vU.x*60.),h=3.+18.*pow(hash21(vec2(k,3.)),2.5); if(vY>h) discard; vec2 w=vec2(vU.x*420.,vY*1.5); float on=step(.62,hash21(floor(w)))*step(.25,fract(w.x))*step(.3,fract(w.y)); gl_FragColor=vec4(mix(uHorizon*.45+uSunCol*.05,uHorizon,.15)*(.55+.4*hash21(vec2(k,9.)))+vec3(1.,.72,.42)*on*uNight*1.6,1.); }` }));
     this.envScene.add(skyDome(), floor, ring);
-    this.lampMap();
+    this.lampMap(); seesDirect(this.camera); seesMirrored(this.mirrorCam); this.liveCam.children.forEach((c) => seesMirrored(c as THREE.Camera));
 
     this.mixMat = new THREE.ShaderMaterial({
       uniforms: { tScene: { value: this.main.texture }, tAO: { value: this.aoRT.texture }, tFog: { value: this.fogRT.texture }, uPx: { value: new THREE.Vector2() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
@@ -110,14 +113,14 @@ export class CityEngine {
         // reading the last picture with a sharp filter keeps it from going soft over time
         vec3 old(vec2 uv){ vec2 S=vec2(textureSize(tWas,0)),p=uv*S,c=floor(p-.5)+.5,f=p-c,w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w=w1+w2; vec2 a=(c-1.)/S,b=(c+w2/w)/S,d=(c+2.)/S;
           vec4 r=vec4(texture2D(tWas,vec2(b.x,a.y)).rgb,1.)*(w.x*w0.y)+vec4(texture2D(tWas,vec2(a.x,b.y)).rgb,1.)*(w0.x*w.y)+vec4(texture2D(tWas,b).rgb,1.)*(w.x*w.y)+vec4(texture2D(tWas,vec2(d.x,b.y)).rgb,1.)*(w3.x*w.y)+vec4(texture2D(tWas,vec2(b.x,d.y)).rgb,1.)*(w.x*w3.y); return max(r.rgb/r.a,0.); }
-        void main(){ // the scene has fewer pixels than the picture: weigh the nine nearest by how close they really fell
+        void main(){ // the scene has fewer pixels than the picture: weigh the five nearest by how close they really fell
           vec2 q=vUv/uPx-uJit,id=floor(q)+.5; vec3 c=vec3(0.),m=c,v=c; float W=0.,z=1.,best=0.; vec2 at=id*uPx;
-          for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 o=vec2(x,y),u=(id+o)*uPx; vec3 k=sq(texture2D(tNow,u).rgb); vec2 d=id+o-q; float w=exp(-2.2*dot(d,d)); c+=k*w; W+=w; best=max(best,w); m+=k; v+=k*k; if(x*y==0){ float e=texture2D(tDepth,u).r; if(e<z){ z=e; at=u; } } }
-          c/=W; m/=9.; vec3 s=sqrt(max(v/9.-m*m,0.))*1.35+.002;
+          for(int i=0;i<5;i++){ vec2 o=i==0?vec2(0.):i<3?vec2(float(i)*2.-3.,0.):vec2(0.,float(i)*2.-7.),u=(id+o)*uPx; vec3 k=sq(texture2D(tNow,u).rgb); vec2 d=id+o-q; float w=exp(-2.2*dot(d,d)); c+=k*w; W+=w; best=max(best,w); m+=k; v+=k*k; float e=texture2D(tDepth,u).r; if(e<z){ z=e; at=u; } }
+          c/=W; m/=5.; vec3 s=sqrt(max(v/5.-m*m,0.))*1.35+.002;
           vec4 p=uInvProj*vec4(at*2.-1.,z*2.-1.,1.); p/=p.w; vec3 b=abs((uCarIn*vec4(p.xyz,1.)).xyz-vec3(0.,.86,0.)); bool mine=b.x<1.2&&b.y<.8&&b.z<2.75; /* your own car moves with the camera: follow it exactly */ vec4 w=(mine?uCarBack:uBack)*vec4(p.xyz,1.); vec2 was=w.xy/w.w*.5+.5+(vUv-at-uJit*uPx);
           vec3 h=sq(old(was)); float keep=uKeep*step(0.,was.x)*step(was.x,1.)*step(0.,was.y)*step(was.y,1.);
           float far1=length(clip1(h,m,s)-h); h=clip1(h,m,s); float bad=min(.35,far1*2.5); keep=mix(keep,1.-(1.-keep)*best,step(.01,keep))*(1.-bad); // where the old picture does not fit, soften the hard edge instead
-          c=mix(c,m,clamp((uKeep-keep)/.9,0.,1.)*.5*smoothstep(.05,.25,s.r+s.g+s.b)); gl_FragColor=vec4(un(mix(c,h,keep)),1.); }`,
+          c=mix(c,m,clamp((uKeep-keep)/.9,0.,1.)*.5*smoothstep(.05,.25,s.r+s.g+s.b)); c=un(mix(c,h,keep)); float n=fract(52.9829189*fract(dot(gl_FragCoord.xy+uJit*97.,vec2(.06711056,.00583715))))-.5; gl_FragColor=vec4(c*(1.+n*vec3(.0156,.0156,.0312)),1.); } // a grain too fine to see keeps the small number format from leaving steps`,
     });
     this.outMat = new THREE.ShaderMaterial({
       uniforms: { tIn: { value: this.lit.texture }, tGlow: { value: this.bloom.renderTargetsHorizontal[0].texture }, uTexel: { value: new THREE.Vector2() }, uRush: { value: 0 }, uExp: { value: 1 }, uHurt: { value: 0 }, uDrops: { value: 0 }, uFlow: { value: 0 }, uHeat: { value: new THREE.Vector2() }, uTime: U.uTime, uAspect: { value: 1.7 } }, vertexShader: VERT, depthTest: false, depthWrite: false,
@@ -164,15 +167,16 @@ export class CityEngine {
    * picture is made a little smaller last. If a smaller picture turns out not to be quicker, it goes straight back to sharp.
    */
   adapt(ms: number, dt: number) {
+    const SHARP = LEVELS[this.quality].sharp;
     this.futile -= dt; if ((this.rest -= dt) > 0) { if (this.rest < 1.2) this.busy = this.busy * 0.94 + Math.min(ms, 60) * 0.06; return; } this.busy = this.busy * 0.94 + Math.min(ms, 60) * 0.06;
     const size = (v: number) => { this.scale = v; this.rest = 2.4; this.resize(); };
-    if (this.before) { const helped = this.busy < this.before * 0.94; this.before = 0; if (!helped) { this.futile = 40; size(Math.min(SHARP, this.scale + 0.07)); return; } }
+    if (this.before) { const helped = this.busy < this.before * 0.965; this.before = 0; if (!helped) { this.futile = 40; size(Math.min(SHARP, this.scale + 0.07)); return; } }
     if (this.busy > 18.8) { this.calm = 0; if (this.thrift < 2) { this.thrift++; this.rest = 2; } else if (this.scale > SOFT + 0.01 && this.futile <= 0) { this.before = this.busy; size(Math.max(SOFT, this.scale - 0.07)); } }
     else if (this.busy < 17.4 && (this.calm += dt) > 6) { this.calm = 0; if (this.scale < SHARP) size(Math.min(SHARP, this.scale + 0.07)); else if (this.thrift) { this.thrift--; this.rest = 2; } }
   }
 
-  setQuality(q: Quality) {
-    this.quality = q; this.scale = SHARP; this.thrift = 0; const l = LEVELS[q]; this.aoMat?.dispose(); this.fogMat?.dispose();
+  setQuality(q: Level) {
+    this.quality = q; this.scale = LEVELS[q].sharp; this.thrift = 0; const l = LEVELS[q]; this.aoMat?.dispose(); this.fogMat?.dispose();
     // (4) ambient occlusion from the depth buffer
     this.aoMat = new THREE.ShaderMaterial({
       uniforms: { ...this.depthU, uScale: { value: 1 }, uAspect: { value: 1 }, uPx: { value: new THREE.Vector2() } }, vertexShader: VERT, depthTest: false, depthWrite: false,
@@ -209,7 +213,7 @@ export class CityEngine {
     const d = U.uSunDir.value, c = this.farCam; this.farAt.copy(focus); this.farSun.copy(d);
     c.up.set(0, 0, 1); c.position.copy(focus).setY(0).addScaledVector(d, 1500); c.lookAt(focus.x, 0, focus.z); c.updateMatrixWorld();
     U.uFarM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);
-    const s = this.scene, u = this.ground.userData as { solid: Set<THREE.Object3D> }, hidden = s.children.filter((o) => o !== this.city.group && o !== this.ground && o.visible), flat = this.ground.children.filter((o) => !u.solid.has(o));
+    const s = this.scene, u = this.ground.userData as { solid: Set<THREE.Object3D> }, hidden = s.children.filter((o) => o !== this.city.group && o !== this.ground && o.visible && !(o as THREE.Light).isLight /* without its lights the scene would need other shadow programs, built on the spot */), flat = this.ground.children.filter((o) => !u.solid.has(o));
     for (const o of [...hidden, ...flat]) o.visible = false; s.overrideMaterial = this.city.shadowMaterial;
     const auto = this.renderer.shadowMap.enabled; this.renderer.shadowMap.enabled = false; this.renderer.setRenderTarget(this.farRT); this.renderer.clear(); this.renderer.render(s, c); this.renderer.shadowMap.enabled = auto;
     s.overrideMaterial = null; for (const o of [...hidden, ...flat]) o.visible = true;
@@ -223,7 +227,7 @@ export class CityEngine {
     const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y).applyMatrix4(v.matrixWorldInverse), c = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), e = v.projectionMatrix.elements;
     const q = new THREE.Vector4((Math.sign(c.x) + e[8]) / e[0], (Math.sign(c.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); c.multiplyScalar(2 / c.dot(q)); e[2] = c.x; e[6] = c.y; e[10] = c.z + 1 - 0.003; e[14] = c.w; v.projectionMatrixInverse.copy(v.projectionMatrix).invert();
     const flat = this.ground.children.filter((o) => !(this.ground.userData as { con: Set<THREE.Object3D> }).con.has(o)); for (const o of flat) o.visible = false;
-    this.dome.position.copy(v.position); this.dome.updateMatrixWorld(); this.renderer.setRenderTarget(this.mirror); this.renderer.render(this.scene, v); for (const o of flat) o.visible = true;
+    this.dome.position.copy(v.position); this.dome.updateMatrixWorld(); const auto = this.renderer.shadowMap.needsUpdate; this.renderer.shadowMap.needsUpdate = false; /* the last shadows will do, and the real view draws its own */ this.renderer.setRenderTarget(this.mirror); this.renderer.render(this.scene, v); this.renderer.shadowMap.needsUpdate = auto; for (const o of flat) o.visible = true;
   }
 
   /** The street round the car, for the reflections on its paint: one side of the cube at a time. */
@@ -236,6 +240,18 @@ export class CityEngine {
     LIVE.tLive.value = this.live.texture; r.shadowMap.needsUpdate = auto; U.uMirrorOn.value = on; this.shiny.visible = was; this.props.halo.visible = halo;
   }
 
+  /**
+   * Gets everything ready that is not on screen yet, such as police cars, rain and speed traps. Without this, the game
+   * stops for a moment when each of them is first seen. `spares` stay in the scene, hidden, so their materials are kept.
+   */
+  async warm(spares: THREE.Object3D[]) {
+    const r = this.renderer, s = this.scene; for (const o of spares) { o.visible = false; s.add(o); }
+    r.setRenderTarget(this.main); const built = r.compileAsync(s, this.camera); r.setRenderTarget(null); await built;
+    // and drawn once, into a picture that the next frame paints over
+    const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = []; s.traverse((o) => { if (!o.visible && !(o as THREE.Light).isLight) { hidden.push(o); o.visible = true; } }); for (const o of spares) o.traverse((c) => { if (c.frustumCulled) { culled.push(c); c.frustumCulled = false; } });
+    s.updateMatrixWorld(); r.shadowMap.needsUpdate = true; /* their shadows too */ r.setRenderTarget(this.main); r.render(s, this.camera); r.setRenderTarget(null); for (const o of hidden) o.visible = false; for (const o of culled) o.frustumCulled = true;
+  }
+
   render(time: number, focus: THREE.Vector3) {
     const r = this.renderer, cam = this.camera, l = LEVELS[this.quality]; r.info.reset(); U.uTime.value = time % 3600; cam.updateMatrixWorld();
     // a new place inside the pixel every frame
@@ -244,7 +260,7 @@ export class CityEngine {
     const sun = U.uSunDir.value, key = `${sun.x.toFixed(2)},${U.uNight.value.toFixed(1)},${U.uCloud.value.toFixed(1)},${U.uHaze.value.toFixed(1)},${U.uMist.value.toFixed(1)},${U.uDiscDir.value.x.toFixed(2)}`;
     if (key !== this.envKey) { this.envKey = key; const old = this.envRT; this.envRT = this.pm.fromScene(this.envScene, 0.01, 0.1, 5000, { size: 128 }); this.scene.environment = this.envRT.texture; old?.dispose(); }
     this.sun.color.copy(U.uSunCol.value); this.sun.intensity = 1; this.scene.environmentIntensity = 1.5 - 0.5 * U.uNight.value; this.props.update(cam.position.x, cam.position.z, l.reach * (1 - 0.14 * this.thrift)); this.city.update(cam.position.x, cam.position.z);
-    if (this.lanes.distanceTo(cam.position) > 50) { this.lanes.copy(cam.position); for (const o of (this.ground.userData as { small: THREE.BatchedMesh[] }).small) within(o, cam.position.x, cam.position.z, 850); } // small streets and kerbs far off are hidden by everything in front of them
+    if (this.lanes.distanceTo(cam.position) > 50) { this.lanes.copy(cam.position); for (const o of (this.ground.userData as { small: THREE.BatchedMesh[] }).small) within(o, cam.position.x, cam.position.z, 650); } // small streets and kerbs far off are hidden by everything in front of them
     (this.props.halo.material as THREE.ShaderMaterial).uniforms.uH.value = this.height;
     // move the near shadow area in whole texels, otherwise edges shimmer
     const texel = 120 / l.shadow, right = new THREE.Vector3().crossVectors(sun, new THREE.Vector3(0, 0, 1)).normalize(), up = new THREE.Vector3().crossVectors(right, sun), snap = (a: THREE.Vector3) => Math.round(focus.dot(a) / texel) * texel;

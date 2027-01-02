@@ -75,7 +75,7 @@ const COLOR = /* glsl */ `
       if(q.y>3.05) in1=vec3(.5)+2.2*BAND(fract(q.z*.55),.35,.6,.03)*BAND(q.x/bayW,.2,.8,.03); else if(q.y<.15) in1=vec3(.34,.31,.28)*(.8+.3*step(.5,fract(floor(q.x*2.)*.5+floor(q.z*2.)*.5)));
       else { vec2 w2=t<tx?vec2(q.x,q.y):vec2(q.z,q.y),sh=vec2(w2.x*5.,w2.y*2.6),ci=floor(sh); float kind2=fract(r1*7.); vec3 goods=mix(vec3(.42,.36,.3),.5+.5*cos(6.283*(hash21(ci+seed*9.)+vec3(0.,.3,.6))),.42)*(.45+.6*hash21(ci+11.)); float item=step(.3,hash21(ci+3.))*BAND(fract(sh.x),.1,.9,.06)*BAND(fract(sh.y),.08,.4+.45*hash21(ci+5.),.05)*step(w2.y,2.3); vec3 back=kind2<.4?vec3(.5,.47,.42):kind2<.7?vec3(.3,.19,.12):vec3(.22,.3,.3); in1=mix(back*(1.-.5*BAND(fract(sh.y),.0,.07,.04)*step(w2.y,2.3)),goods*.7,item*.9*step(kind2,.62)); if(kind2>.62) in1=mix(in1,vec3(.75,.7,.6),BAND(fract(w2.x*.7),.2,.8,.03)*BAND(w2.y,1.3,2.2,.03)*.7)*(.7+.3*step(1.05,w2.y)); }
       in1*=tone*(1.-.09*t)*mix(1.,.6,smoothstep(1.,0.,q.y)); in1=mix(vec3(.3,.29,.27)*tone,in1,near1); g=mix(vec3(.05,.055,.06),vec3(.42)*(.65+.35*smoothstep(.2,.5,abs(fract(v*20.)-.5)*2.)),shut); if(shut>.5) rgh=.55;
-      glow+=(1.-shut)*win*in1*(.085+.8*uNight); wall=mix(wall,con*.4,BAND(v,.0,.03,aa.y)); }
+      glow+=(1.-shut)*win*in1*(.11+.75*uNight); wall=mix(wall,con*.4,BAND(v,.0,.03,aa.y)); }
     win=mix(avg,win,near1);
     // (2) window frames set into the wall
     vec2 e=vec2(dFdx(win),dFdy(win));
@@ -88,7 +88,7 @@ const COLOR = /* glsl */ `
     // lit crowns on the tall ones
     if(top>120.&&style<4.5){ float k=fract(seed*17.); vec3 cc=k<.35?vec3(.3,.5,1.):k<.6?vec3(1.,.8,.5):k<.8?vec3(.9,.2,.45):vec3(.3,1.,.8); glow+=cc*uNight*1.1*smoothstep(top-9.,top-1.,vWPos.y)*step(.35,fract(seed*23.)); }
     wall*=mix(.62,1.08,smoothstep(.2,.7,grime))*mix(1.,.8,smoothstep(8.,0.,vWPos.y));
-    wall=mix(wall,g,win); metal=mix(style>4.5?metal:0.,style<.5?metal:.55,win); if(ground>.5&&style<4.5) metal=0.; rgh=mix(rgh,ground>.5&&h2>.74&&style<4.5?.5:.05+.05*h2,win);
+    wall=mix(wall,g,win); metal=mix(style>4.5?metal:0.,style<.5?metal:.55,win); if(ground>.5&&style<4.5){ float pane=win*step(h2,.74); metal=.5*pane; wall=mix(wall,vec3(.085,.1,.105),pane*.8); } // shop windows hold some of the sky rgh=mix(rgh,ground>.5&&h2>.74&&style<4.5?.5:.05+.05*h2,win);
   }
   diffuseColor.rgb=wall;`;
 

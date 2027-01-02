@@ -33,6 +33,12 @@ function treeGeometry(cards: number, kind = 0) {
     for (let k = 0; k < pos.count; k++) { w.fromBufferAttribute(pos, k); shade[k] = 0.55 + 0.45 * Math.max(0, Math.min(1, (w.y - 4.4) / (tall + 2) * 0.7 + Math.hypot(w.x, w.z) / (wide + 1.6) * 0.45)); w.sub(c); w.y = w.y * 1.3 + 0.5; w.normalize(); nor.setXYZ(k, w.x, w.y, w.z); }
     const card = paint(g, 1); const s2 = new Float32Array(6); const idx = [0, 2, 1, 2, 3, 1]; idx.forEach((e, k) => { s2[k] = shade[e]; }); card.setAttribute("aLeaf", new THREE.BufferAttribute(s2, 1)); parts.push(card);
   }
+  // low shrubs planted round the foot
+  if (kind !== 1) for (let i = 0, n = cards < 20 ? 4 : 18; i < n; i++) {
+    const a = i * 2.399, d = 0.25 + 0.75 * Math.sqrt((i + 0.5) / n), size = (n < 9 ? 1.5 : 0.85) + rnd() * 0.35, g = new THREE.PlaneGeometry(size, size); q.setFromEuler(new THREE.Euler((rnd() - 0.5) * 1.3, rnd() * 6.283, 0)); g.applyMatrix4(m.compose(new THREE.Vector3(Math.cos(a) * d, 0.3 + rnd() * 0.22, Math.sin(a) * d), q, new THREE.Vector3(1, 0.85, 1)));
+    const pos = g.attributes.position, nor = g.attributes.normal, w = new THREE.Vector3(), s2 = new Float32Array(6); for (let k = 0; k < pos.count; k++) { w.fromBufferAttribute(pos, k); w.y += 0.35; w.normalize(); nor.setXYZ(k, w.x, w.y, w.z); } [0, 2, 1, 2, 3, 1].forEach((e, k) => { s2[k] = 0.62 + 0.36 * Math.max(0, Math.min(1, pos.getY(e) / 0.8)); });
+    const card = paint(g, 1); card.setAttribute("aLeaf", new THREE.BufferAttribute(s2, 1)); parts.push(card);
+  }
   return mergeGeometries(parts);
 }
 function palmGeometry() {
@@ -52,13 +58,13 @@ function lampGeometry() {
 
 export function buildProps() {
   const group = new THREE.Group();
-  const foliage = (tex: THREE.Texture, key: string) => lit(new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.75 }), {
+  const foliage = (tex: THREE.Texture, key: string) => lit(new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.8 }), {
     key, vertVars: "attribute float aLeaf; varying float vLeaf;", vars: "varying float vLeaf;",
     vertex: `vLeaf=aLeaf;
       #ifdef USE_INSTANCING
         float sway=aLeaf*(.05+.02*position.y)*sin(uTime*1.4+instanceMatrix[3].x*.3+position.x*1.3+position.y); transformed.x+=sway*.6; transformed.z+=sway*.4;
       #endif`,
-    color: `if(vLeaf<.5) diffuseColor=vec4(vec3(.17,.13,.10)*(.7+.5*vnoise(vWPos.xz*3.+vWPos.y*2.)),1.); else { float inner=clamp((vLeaf-.55)/.45,0.,1.); diffuseColor.rgb*=mix(.16,.62,inner*inner)*(.75+.5*vnoise(floor(vWPos.xz*.12)+3.)); }`,
+    color: `if(vLeaf<.5) diffuseColor=vec4(vec3(.105,.092,.074)*(.6+.7*vnoise(vWPos.xz*3.+vWPos.y*2.)),1.); else { float inner=clamp((vLeaf-.55)/.45,0.,1.); diffuseColor.rgb*=mix(.16,.62,inner*inner)*(.75+.5*vnoise(floor(vWPos.xz*.12)+3.)); }`,
     // keep the rounded crown lighting on both faces of every card
     normal: "if(vLeaf>.5&&!gl_FrontFacing) normal=-normal; wGeo=inverseTransformDirection(normal,viewMatrix);",
     // (6) sunlight and lamplight glowing through thin leaves

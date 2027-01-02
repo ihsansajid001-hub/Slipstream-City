@@ -67,7 +67,7 @@ const ROAD_COLOR = /* glsl */ `
     wetness=smoothstep(.55,1.,uWet)*.35*smoothstep(.4,.7,fbm(P*.4));
   } else {
     vec2 uv=P*.23; vec3 base=mix(texture2D(tAsC,uv).rgb,texture2D(tAsC,uv*.37+.3).rgb,.45);
-    float patches=fbm(P*.09),stain=fbm(vec2(lat*1.1,along*.05)+cls); diffuseColor.rgb=base*(.5+.42*patches)*mix(.86,1.12,stain);
+    float patches=fbm(P*.09),stain=fbm(vec2(lat*1.1,along*.05)+cls); diffuseColor.rgb=mix(vec3(dot(base,vec3(.33))),base,.45)*vec3(1.05,1.,.95)*(.74+.5*patches)*mix(.86,1.12,stain);
     float lane=(wide-1.)/max(1.,floor((wide-.6)/3.3)); float track=abs(fract((lat+wide*.5-.5)/lane)-.5); diffuseColor.rgb*=1.-.16*smoothstep(.16,.24,track)*(1.-smoothstep(.3,.38,track));
     // repairs and cracks
     vec2 cell=floor(vec2(lat*.4,along*.07)); if(hash21(cell+cls)>.86) diffuseColor.rgb*=.74;

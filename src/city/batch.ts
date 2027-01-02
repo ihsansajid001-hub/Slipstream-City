@@ -25,6 +25,14 @@ export function simpler(of: THREE.InstancedMesh, g: THREE.BufferGeometry) {
   const o = new THREE.InstancedMesh(g, of.material, of.instanceMatrix.count); o.instanceMatrix = of.instanceMatrix; o.instanceColor = of.instanceColor; o.count = 0; o.frustumCulled = false; return mirroredOnly(o);
 }
 
+/** The dark where a car almost touches the road. Light from the sky cannot get under it, in sun or in shade. */
+const UNDER = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -24,
+  vertexShader: "varying vec2 vU; void main(){ vU=position.xz; vec4 p=vec4(position,1.);\n#ifdef USE_INSTANCING\n p=instanceMatrix*p;\n#endif\n gl_Position=projectionMatrix*modelViewMatrix*p; }",
+  fragmentShader: "varying vec2 vU; void main(){ vec2 d=abs(vU)-vec2(.62,1.85); float e=length(max(d,0.))+min(max(d.x,d.y),0.)*.35; gl_FragColor=vec4(0.,0.,0.,.86*pow(smoothstep(.72,-.12,e),1.5)); }" });
+const SPOT = new THREE.PlaneGeometry(2.7, 5.2).rotateX(-Math.PI / 2).translate(0, 0.035, 0);
+export function underCar() { const o = new THREE.Mesh(SPOT, UNDER); o.renderOrder = 1; return directOnly(o); }
+export function underCars(most: number) { const o = new THREE.InstancedMesh(SPOT, UNDER, most); o.count = 0; o.frustumCulled = false; o.renderOrder = 1; return directOnly(o); }
+
 /** Sharp shadows only reach this far from the camera, so nothing beyond it has to be drawn into them. */
 export const SHADE = 92;
 /** Only the first `near` copies, which must be the closest ones, cast a shadow. */

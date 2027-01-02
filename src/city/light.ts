@@ -31,8 +31,8 @@ const KEYS: [number, number[], number[], number[], number[], number][] = [
   [-0.22, [0.0035, 0.006, 0.016], [0.022, 0.024, 0.036], [0, 0, 0], [0, 0, 0], 1.5],
   [-0.07, [0.022, 0.045, 0.13], [0.2, 0.12, 0.13], [0.35, 0.14, 0.06], [0, 0, 0], 1.35],
   [0.03, [0.09, 0.17, 0.38], [0.85, 0.46, 0.25], [1.5, 0.66, 0.24], [1.5, 0.62, 0.22], 1.05],
-  [0.2, [0.11, 0.23, 0.47], [0.62, 0.62, 0.64], [0.5, 0.36, 0.24], [6.2, 4.6, 3.1], 1.02],
-  [0.6, [0.085, 0.205, 0.47], [0.43, 0.57, 0.75], [0.2, 0.19, 0.16], [7.6, 6.7, 5.4], 1.08],
+  [0.2, [0.13, 0.27, 0.53], [0.74, 0.71, 0.7], [0.5, 0.36, 0.24], [6.2, 4.6, 3.1], 1.02],
+  [0.6, [0.11, 0.26, 0.56], [0.55, 0.68, 0.84], [0.2, 0.19, 0.16], [7.6, 6.7, 5.4], 1.08],
 ];
 const MOON = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
 
@@ -91,7 +91,7 @@ export function lit<T extends THREE.MeshStandardMaterial>(mat: T, h: Hooks): T {
   mat.customProgramCacheKey = () => h.key;
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, h.uniforms);
-    const direct = THREE.ShaderChunk.lights_fragment_begin.replace("getDirectionalLightInfo( directionalLight, directLight );", "getDirectionalLightInfo( directionalLight, directLight ); directLight.color*=farShadow(vWPos+wGeo*.35);");
+    const direct = THREE.ShaderChunk.lights_fragment_begin.replace("getDirectionalLightInfo( directionalLight, directLight );", "getDirectionalLightInfo( directionalLight, directLight ); directLight.color*=farShadow(vWPos+wGeo*mix(1.5,.35,abs(wGeo.y)));"); // walls are seen edge-on by a high sun and need more room
     s.vertexShader = s.vertexShader
       .replace("#include <common>", `#include <common>\nvarying vec3 vWPos; uniform float uTime;\n${h.vertVars ?? ""}`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>\n${h.vertex ?? ""}`)
@@ -109,6 +109,8 @@ export function lit<T extends THREE.MeshStandardMaterial>(mat: T, h: Hooks): T {
       .replace("#include <lights_fragment_begin>", direct)
       .replace("#include <opaque_fragment>", `
         vec3 wN=inverseTransformDirection(normal,viewMatrix), wV=normalize(cameraPosition-vWPos);
+        // sunlight thrown back by the road and the walls across the street, which keeps the shade from going black and blue
+        outgoingLight+=diffuseColor.rgb*(1.-metalnessFactor*.6)*uSunCol*vec3(1.,.9,.76)*(.018+.05*max(uSunDir.y,0.))*(.75-.25*wN.y)*exp(-max(0.,vWPos.y)*.012);
         outgoingLight+=diffuseColor.rgb*lampLight(vWPos,wN)*(1.-metalnessFactor*.7);
         ${h.light ?? ""}
         #include <opaque_fragment>`);

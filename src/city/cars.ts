@@ -4,6 +4,7 @@ import { looks, PAINTS } from "../../shared/garage.ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BOOST, BRAKE } from "../../shared/protocol.ts";
+import { underCar } from "./batch.ts";
 import { lit, U } from "./light.ts";
 
 export interface Packed { parts: { role: string; v: number; i: number; at: number; tint?: boolean; uv?: boolean }[] }
@@ -55,7 +56,7 @@ function plate(textOn: string, wide = 256) {
   let t = plates.get(textOn); if (t) return t; const c = document.createElement("canvas"); c.width = wide; c.height = 64; const x = c.getContext("2d")!; x.fillStyle = "#0a0a0a"; x.fillRect(0, 0, wide, 64); x.strokeStyle = "#555"; x.lineWidth = 3; x.strokeRect(2, 2, wide - 4, 60); x.fillStyle = "#f4f4f4"; x.font = "700 52px 'Saira Condensed', sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(textOn, wide / 2, 35); t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; plates.set(textOn, t); return t;
 }
 /** Reflection of the street on a polished surface, strongest at a shallow angle. `k` scales it, `lod` blurs it. */
-const shine = (k: string, lod = "0.") => `{ float f=.045+.955*pow(1.-saturate(dot(wN,wV)),5.); vec3 r=reflect(-wV,wN), sky=textureLod(tLive,vec3(-r.x,r.y,r.z),${lod}).rgb; outgoingLight+=min(sky,vec3(14.))*f*uLive*${k}; }`;
+const shine = (k: string, lod = "0.") => `{ float f=.06+.94*pow(1.-saturate(dot(wN,wV)),5.); vec3 r=reflect(-wV,wN), sky=textureLod(tLive,vec3(-r.x,r.y,r.z),${lod}).rgb; outgoingLight+=min(sky,vec3(14.))*f*uLive*${k}; }`;
 
 export class CityCar extends THREE.Group {
   /** damage in each zone, 0 to 1 */
@@ -90,11 +91,14 @@ export class CityCar extends THREE.Group {
     const trim = metal(make("trim", new THREE.MeshStandardMaterial(), { ...TINT, light: `if(vTint.a<.3) ${shine("(1.+vMetal)", "vTint.a*8.")}` })), seat = trim;
     const glass = make("glass", new THREE.MeshStandardMaterial({ color: 0x050607, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.72, envMapIntensity: 1 }), { color: "float net=smoothstep(.06,.0,abs(vnoise(vBody.xz*11.+vBody.y*7.)-.5)); diffuseColor=mix(diffuseColor,vec4(vec3(.55),.95),net*smoothstep(.35,.7,vHurt));", light: `diffuseColor.a=mix(diffuseColor.a,1.,pow(1.-saturate(dot(wN,wV)),3.)); ${shine("1.6")}` });
     const lens = make("lens", new THREE.MeshStandardMaterial({ color: 0x10141a, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.16 }), { light: shine("1.5") });
-    const front = make("head", new THREE.MeshStandardMaterial({ color: 0xc8d0d8, roughness: 0.12, metalness: 0.6 }), { light: "float side=vBody.x>0.?uHead.x:uHead.y; outgoingLight=mix(outgoingLight*.25,outgoingLight,side)+vec3(1.,.95,.86)*side*(.12+7.*uNight+2.*uRain);" }), rear = make("tail", new THREE.MeshStandardMaterial({ color: 0x780608, roughness: 0.12 }), { light: `float ok=1.-smoothstep(.45,.6,vHurt); outgoingLight+=vec3(1.,.02,.03)*ok*(uBrake*4.+.05+.9*uNight+.4*uRain); ${shine("1.2")}` });
+    const front = make("head", new THREE.MeshStandardMaterial({ color: 0xc8d0d8, roughness: 0.12, metalness: 0.6 }), { light: "float side=vBody.x>0.?uHead.x:uHead.y; outgoingLight=mix(outgoingLight*.25,outgoingLight,side)+vec3(1.,.95,.86)*side*(.12+7.*uNight+2.*uRain);" }), rear = make("tail", new THREE.MeshStandardMaterial({ color: 0x780608, roughness: 0.12 }), {
+      // behind the red plastic: ribs that catch the light, a dark frame between the lamps, and a hot spot where each bulb sits
+      light: `float ok=1.-smoothstep(.45,.6,vHurt), tx=abs(vBody.x), cell=fract(tx*4.6), rib=.72+.28*cos(vBody.y*330.)*cos(vBody.x*330.), gap=smoothstep(.0,.06,cell)*smoothstep(1.,.94,cell), bulb=exp(-pow((cell-.5)*3.2,2.)); outgoingLight*=rib*(.35+.65*gap);
+        outgoingLight+=vec3(1.,.02+.05*bulb*uBrake,.03)*ok*gap*rib*(.3+1.1*bulb)*(uBrake*5.+.05+1.1*uNight+.5*uRain); ${shine("1.2")}` });
     const tyre = lit(new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.88 }), { key: "tyre", vertVars: "varying vec3 vP;", vars: "varying vec3 vP;", vertex: "vP=position;", color: "float rr=length(vP.yz); diffuseColor.rgb*=.75+.5*smoothstep(.4,.6,fract(rr*55.))*step(.03,abs(vP.x));" }), alloy = metal(lit(new THREE.MeshStandardMaterial(), { key: "alloy", ...TINT })); this.own.push(tyre, alloy);
     const mats: Record<string, THREE.Material> = { paint, trim, seat, glass, lens, head: front, tail: rear, w_tyre: tyre, w_trim: alloy };
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = true; to.add(o); return o; };
-    this.add(this.hull); this.hull.add(this.body);
+    this.add(this.hull, underCar()); this.hull.add(this.body);
     let gone = false; this.gone = () => { gone = true; };
     this.ready = carShape(police ? "polis" : id).then(({ parts, wheels: wheelAt, plates: plateAt, size, radius }) => {
       if (gone) return; this.radius = radius;
